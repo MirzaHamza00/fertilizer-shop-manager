@@ -125,6 +125,7 @@
       } catch (ex) { form.querySelector('#merr').textContent = ex.message; }
     };
     form.addEventListener('input', () => { const e = form.querySelector('#merr'); if (e) e.textContent = ''; });
+    markRequired(form);
     if (onOpen) onOpen(form);
     const first = form.querySelector('input:not([type=hidden]):not([readonly]), select, textarea');
     if (first) first.focus();
@@ -180,6 +181,8 @@
     const v = document.getElementById('view');
     const fn = VIEWS[S.view] || VIEWS.dashboard;
     v.innerHTML = `<div class="page">${fn()}</div>`;
+    v.querySelectorAll('.panel > table').forEach(t => { const w = document.createElement('div'); w.className = 'table-wrap'; t.parentNode.insertBefore(w, t); w.appendChild(t); });
+    markRequired(v);
     if (AFTER[S.view]) AFTER[S.view](v);
   }
 
@@ -260,7 +263,7 @@
     db.low.forEach(s => alerts.push({ cls: 'info', ic: 'box', t: s.product.name, sub: `Low stock: ${Q(s.sellable)} ${s.product.unit || ''} left (reorder at ${Q(s.product.reorderLevel)})`, id: s.product.id }));
     const alertPanel = panel(`Needs attention ${alerts.length ? `<span class="count">${alerts.length}</span>` : ''}`, alerts.length ? `<div class="list">${alerts.slice(0, 8).map(a => `<div class="li click" data-act="openProduct" data-id="${a.id}"><span class="li-ic ${a.cls}">${I(a.ic, 16)}</span><div><b>${esc(a.t)}</b><div class="hint">${esc(a.sub)}</div></div></div>`).join('')}</div>` : empty('All good — no expiry or stock alerts', 'check'));
 
-    const ud = panel('Top udhaar', db.topUdhaar.length ? `<div class="list">${db.topUdhaar.slice(0, 6).map(x => `<div class="li click" data-act="openCustomer" data-id="${x.c.id}">${avatar(x.c.name)}<div><b>${esc(x.c.name)}</b><div class="hint">${esc([x.c.type, x.c.village].filter(Boolean).join(' · '))}</div></div><b class="neg">${M(x.bal)}</b></div>`).join('')}</div>` : empty('No udhaar outstanding', 'check'), `<button class="ghost small" data-act="go" data-view="customers">View all</button>`);
+    const ud = panel('Top udhaar', db.topUdhaar.length ? `<div class="list">${db.topUdhaar.slice(0, 6).map(x => `<div class="li click" data-act="clientModal" data-id="${x.c.id}">${avatar(x.c.name)}<div><b>${esc(x.c.name)}</b><div class="hint">${esc([x.c.type, x.c.village].filter(Boolean).join(' · '))}</div></div><b class="neg">${M(x.bal)}</b></div>`).join('')}</div>` : empty('No udhaar outstanding', 'check'), `<button class="ghost small" data-act="go" data-view="customers">View all</button>`);
 
     return `<div class="hello"><div><h2>${greeting}${esc(who)}</h2><p>Here's how ${esc(shop === 'all' ? 'your shops are' : C.shopName(d, shop) + ' is')} doing.</p></div>
         <div class="toolbar"><button data-act="newPurchase">${I('cart', 16)} New purchase</button><button data-act="receivePayment">${I('coins', 16)} Receive payment</button><button data-act="newExpense">${I('wallet', 16)} Add expense</button></div></div>
@@ -294,7 +297,7 @@
     const nUdh = inPeriod.filter(s => C.saleStatus(s) !== 'paid').length;
     const rows = list.map(s => {
       const dueS = C.round2(s.total - s.paid), c = C.byId(D().customers, s.customerId);
-      return `<tr><td class="muted">${fmtDate(s.date)}</td><td><b>${esc(s.invoiceNo)}</b> ${shopTag(s)}</td>
+      return `<tr class="click" data-act="viewSale" data-id="${s.id}"><td class="muted">${fmtDate(s.date)}</td><td><b>${esc(s.invoiceNo)}</b> ${shopTag(s)}</td>
         <td><div class="who">${s.customerId ? avatar(custName(s.customerId)) : `<span class="avatar walk">${I('users', 14)}</span>`}<div><div>${esc(custName(s.customerId))}</div>${c ? `<div class="hint">${esc(c.type || '')}</div>` : ''}</div></div></td>
         <td class="num">${M(s.total)}</td><td class="num">${M(s.paid)}</td><td class="num ${dueS > 0 ? 'neg' : 'muted'}">${dueS > 0 ? M(dueS) : '—'}</td><td>${statusPill(s)}</td>
         <td class="num actions"><button class="ghost small" data-act="viewSale" data-id="${s.id}" title="View / print">${I('eye', 15)}</button>
@@ -320,86 +323,119 @@
     sq.oninput = () => { S.params.q = sq.value; clearTimeout(sq._t); sq._t = setTimeout(() => { render(); const n = document.getElementById('sq'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300); };
   }
 
-  function newSale(prefCustomer) {
+  // New sale / edit sale. Customer is chosen explicitly: Walk-in, Existing client or New client.
+  function newSale(prefCustomer, editId) {
     const d = D();
+    const editing = editId ? C.byId(d.sales, editId) : null;
     const products = sortedLive(d.products, 'name');
     if (!products.length) return toast('Add products first (Stock & Products).', true);
     const stock = {};
     C.stockSummary(d, own()).forEach(s => { stock[s.product.id] = s.sellable; });
+    if (editing) (editing.items || []).forEach(it => { stock[it.productId] = C.round2((stock[it.productId] || 0) + C.num(it.qty)); });
     const prodOpts = products.map(p => ({ value: p.id, label: `${p.name}  ·  ${Q(stock[p.id] || 0)} ${p.unit || ''} in stock` }));
     const clients = sortedLive(d.customers, 'name');
-    const pre = prefCustomer ? C.byId(d.customers, prefCustomer) : null;
+    const startClient = editing ? editing.customerId : prefCustomer;
     const body = `<div class="sale">
       <div class="sale-main">
-        <div class="sale-meta"><div class="field"><label>Date</label><input type="date" name="date" value="${C.today()}" required></div>
-          <div class="field"><label>Bill no.</label><input name="invoiceNo" value="${nextNo('sales', 'S-')}"></div></div>
-        <div class="field client-field"><label>Client</label>
-          <div class="search big">${I('search', 18)}<input id="cl" name="clientName" autocomplete="off" placeholder="Search a client, or type a new name — leave empty for walk-in" value="${esc(pre ? pre.name : '')}"></div>
-          <div class="suggest hidden" id="sug"></div>
-          <div id="clientCard"></div>
-        </div>
+        <div class="sale-meta"><div class="field"><label>Date</label><input type="date" name="date" value="${editing ? editing.date : C.today()}" required></div>
+          <div class="field"><label>Bill no.</label><input name="invoiceNo" value="${esc(editing ? editing.invoiceNo : nextNo('sales', 'S-'))}" required></div></div>
+        <div class="field"><label>Customer</label>
+          <div class="segs mode" id="mode"><button type="button" class="seg" data-m="walk">${I('users', 15)} Walk-in</button><button type="button" class="seg" data-m="existing">${I('search', 15)} Existing client</button><button type="button" class="seg" data-m="new">${I('userPlus', 15)} New client</button></div>
+          <div id="clientArea"></div></div>
         <div class="items-head"><h4>Items</h4><button type="button" class="ghost small" id="addLine">${I('plus', 14)} Add item</button></div>
-        <table class="lines"><thead><tr><th style="width:48%">Product</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Amount</th><th></th></tr></thead><tbody id="lines"></tbody></table>
-        <div class="field" style="margin-top:12px"><label>Notes</label><input name="notes" placeholder="Optional"></div>
+        <div class="table-wrap lines-wrap"><table class="lines"><thead><tr><th style="width:48%">Product</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Amount</th><th></th></tr></thead><tbody id="lines"></tbody></table></div>
+        <div class="field" style="margin-top:12px"><label>Notes</label><input name="notes" placeholder="Optional" value="${esc(editing ? editing.notes : '')}"></div>
       </div>
       <aside class="sale-side">
         <div class="sum-row"><span>Subtotal</span><b id="sub">Rs 0</b></div>
-        <div class="sum-row"><span>Discount</span><input type="number" step="any" min="0" name="discount" value="0"></div>
+        <div class="sum-row"><span>Discount</span><input type="number" step="any" min="0" name="discount" value="${editing ? C.num(editing.discount) : 0}"></div>
         <div class="sum-total"><span>Total</span><b id="tot">Rs 0</b></div>
-        <div class="field"><label>Amount received now</label><input type="number" step="any" min="0" name="paid" value="0" class="paid-input"></div>
+        <div class="field"><label>Amount received now</label><input type="number" step="any" min="0" name="paid" value="${editing ? C.num(editing.paid) : 0}" class="paid-input" required></div>
         <div class="quick"><button type="button" class="ghost small" id="payFull">Full amount</button><button type="button" class="ghost small" id="payNone">Nothing (udhaar)</button></div>
         <div id="status" class="sale-status"></div>
         <div id="after" class="hint"></div>
       </aside></div>`;
     openModal({
-      title: 'New sale', wide: true, xl: true, body, submit: 'Save sale', extraFoot: `<button type="button" id="savePrint">${I('printer', 16)} Save & print</button>`,
+      title: editing ? 'Edit sale ' + (editing.invoiceNo || '') : 'New sale', xl: true, body,
+      submit: editing ? 'Save changes' : 'Save sale',
+      extraFoot: editing ? '' : `<button type="button" id="savePrint">${I('printer', 16)} Save & print</button>`,
       onOpen(form) {
-        const tb = form.querySelector('#lines');
-        const cl = form.querySelector('#cl'), sug = form.querySelector('#sug'), card = form.querySelector('#clientCard');
-        let paidTouched = false;
-        form._client = pre ? pre.id : '';
-        form._newType = 'Farmer';
-        const showClient = () => {
-          const name = cl.value.trim();
-          const exact = clients.find(c => c.name.toLowerCase() === name.toLowerCase());
-          if (exact) form._client = exact.id; else if (form._client && (C.byId(d.customers, form._client) || {}).name !== name) form._client = '';
-          if (!name) {
-            card.innerHTML = `<div class="client-card walk">${I('users', 18)}<div><b>Walk-in customer</b><div class="hint">No account. Must pay in full. Type a name to give udhaar.</div></div></div>`;
-          } else if (form._client) {
-            const c = C.byId(d.customers, form._client), bal = C.customerBalance(d, c.id, 'all');
-            card.innerHTML = `<div class="client-card">${avatar(c.name)}<div><b>${esc(c.name)}</b> ${typePill(c.type)}<div class="hint">${esc([c.village, c.phone].filter(Boolean).join(' · ') || 'Existing client')}</div></div><div class="cc-bal"><span>Current udhaar</span><b class="${bal > 0 ? 'neg' : 'ok'}">${M(bal)}</b></div></div>`;
+        const tb = form.querySelector('#lines'), area = form.querySelector('#clientArea');
+        let paidTouched = !!editing;
+        const st = { mode: startClient ? 'existing' : 'walk', client: startClient || '', q: '', name: '', type: 'Farmer', phone: '', village: '' };
+        form._st = st;
+
+        const drawClient = () => {
+          form.querySelectorAll('#mode .seg').forEach(b => b.classList.toggle('on', b.dataset.m === st.mode));
+          if (st.mode === 'walk') {
+            area.innerHTML = `<div class="client-card walk">${I('users', 18)}<div><b>Walk-in customer</b><div class="hint">No account is created. Must pay the full amount.</div></div></div>`;
+          } else if (st.mode === 'existing' && st.client) {
+            const c = C.byId(d.customers, st.client), bal = C.customerBalance(d, c.id, 'all') - (editing && editing.customerId === c.id ? C.num(editing.total) - C.num(editing.paid) : 0);
+            area.innerHTML = `<div class="client-card">${avatar(c.name)}<div><b>${esc(c.name)}</b> ${typePill(c.type)}<div class="hint">${esc([c.village, c.phone].filter(Boolean).join(' · ') || 'Existing client')}</div></div>
+              <div class="cc-bal"><span>Current udhaar</span><b class="${bal > 0.009 ? 'neg' : 'ok'}">${M(bal)}</b></div><button type="button" class="ghost small" id="chg">Change</button></div>`;
+            area.querySelector('#chg').onclick = () => { st.client = ''; drawClient(); area.querySelector('#cl').focus(); };
+          } else if (st.mode === 'existing') {
+            area.innerHTML = `<div class="search big">${I('search', 18)}<input id="cl" autocomplete="off" placeholder="Type a client's name, village or phone…" value="${esc(st.q)}"></div><div id="res" class="results"></div>`;
+            const cl = area.querySelector('#cl'), res = area.querySelector('#res');
+            const drawRes = () => {
+              const q = st.q.trim().toLowerCase();
+              if (!q) { res.innerHTML = clients.length ? '' : `<div class="hint">No clients yet. Use <b>New client</b>.</div>`; return; }
+              const m = clients.filter(c => (c.name + ' ' + (c.village || '') + ' ' + (c.phone || '')).toLowerCase().includes(q)).slice(0, 6);
+              res.innerHTML = m.map(c => { const b = C.customerBalance(d, c.id, 'all'); return `<div class="sug" data-id="${c.id}">${avatar(c.name)}<div><b>${esc(c.name)}</b><div class="hint">${esc([c.type, c.village, c.phone].filter(Boolean).join(' · '))}</div></div>${b > 0.009 ? `<span class="neg">${M(b)}</span>` : ''}</div>`; }).join('')
+                + `<button type="button" class="ghost small add-new" id="asNew">${I('userPlus', 14)} Add “${esc(st.q.trim())}” as a new client</button>`;
+              res.querySelectorAll('.sug').forEach(el => el.onclick = () => { st.client = el.dataset.id; st.q = ''; drawClient(); });
+              res.querySelector('#asNew').onclick = () => { st.mode = 'new'; st.name = st.q.trim(); drawClient(); };
+            };
+            cl.oninput = () => { st.q = cl.value; drawRes(); };
+            drawRes();
           } else {
-            card.innerHTML = `<div class="client-card new">${I('userPlus', 18)}<div style="flex:1"><b>New client: ${esc(name)}</b><div class="hint">Will be saved to Clients with this sale.</div>
-              <div class="grid3" style="margin-top:8px"><select id="ncType">${opts(C.CLIENT_TYPES, form._newType)}</select><input id="ncPhone" placeholder="Phone (optional)" value="${esc(form._ncPhone || '')}"><input id="ncVillage" placeholder="Village / area (optional)" value="${esc(form._ncVillage || '')}"></div></div></div>`;
-            card.querySelector('#ncType').onchange = e => { form._newType = e.target.value; };
-            card.querySelector('#ncPhone').oninput = e => { form._ncPhone = e.target.value; };
-            card.querySelector('#ncVillage').oninput = e => { form._ncVillage = e.target.value; };
+            const dup = clients.find(c => c.name.toLowerCase() === st.name.trim().toLowerCase());
+            area.innerHTML = `<div class="client-card new"><div class="new-grid">
+                <div class="field"><label>Client name</label><input id="ncName" required placeholder="Full name" value="${esc(st.name)}"></div>
+                <div class="field"><label>Client type</label><select id="ncType" required>${opts(C.CLIENT_TYPES, st.type)}</select></div>
+                <div class="field"><label>Phone</label><input id="ncPhone" placeholder="Optional" value="${esc(st.phone)}"></div>
+                <div class="field"><label>Village / area</label><input id="ncVillage" placeholder="Optional" value="${esc(st.village)}"></div></div>
+                <div id="dup">${dup ? dupNote(dup) : '<div class="hint">This client will be saved to Clients with the sale.</div>'}</div></div>`;
+            markRequired(area);
+            const bindDup = () => { const b = area.querySelector('#useEx'); if (b) b.onclick = () => { st.mode = 'existing'; st.client = b.dataset.id; drawClient(); }; };
+            area.querySelector('#ncName').oninput = e => {
+              st.name = e.target.value;
+              const dp = clients.find(c => c.name.toLowerCase() === st.name.trim().toLowerCase());
+              area.querySelector('#dup').innerHTML = dp ? dupNote(dp) : '<div class="hint">This client will be saved to Clients with the sale.</div>';
+              bindDup(); recalc();
+            };
+            area.querySelector('#ncType').onchange = e => { st.type = e.target.value; };
+            area.querySelector('#ncPhone').oninput = e => { st.phone = e.target.value; };
+            area.querySelector('#ncVillage').oninput = e => { st.village = e.target.value; };
+            bindDup();
           }
           recalc();
         };
-        const showSug = () => {
-          const q = cl.value.trim().toLowerCase();
-          const m = clients.filter(c => !q || (c.name + ' ' + (c.village || '') + ' ' + (c.phone || '')).toLowerCase().includes(q)).slice(0, 6);
-          if (!m.length || (m.length === 1 && m[0].name.toLowerCase() === q)) { sug.classList.add('hidden'); return; }
-          sug.innerHTML = m.map(c => { const b = C.customerBalance(d, c.id, 'all'); return `<div class="sug" data-id="${c.id}">${avatar(c.name)}<div><b>${esc(c.name)}</b><div class="hint">${esc([c.type, c.village].filter(Boolean).join(' · '))}</div></div>${b > 0 ? `<span class="neg">${M(b)}</span>` : ''}</div>`; }).join('');
-          sug.classList.remove('hidden');
-        };
-        cl.oninput = () => { showSug(); showClient(); };
-        cl.onfocus = showSug;
-        cl.onblur = () => setTimeout(() => sug.classList.add('hidden'), 150);
-        sug.onmousedown = e => { const it = e.target.closest('.sug'); if (!it) return; const c = C.byId(d.customers, it.dataset.id); form._client = c.id; cl.value = c.name; sug.classList.add('hidden'); showClient(); };
+        const dupNote = c => `<div class="dup">${I('alert', 15)} <span><b>${esc(c.name)}</b> is already a client.</span><button type="button" class="ghost small" id="useEx" data-id="${c.id}">Use existing client</button></div>`;
+        form.querySelectorAll('#mode .seg').forEach(b => b.onclick = () => {
+          st.mode = b.dataset.m; drawClient();
+          const f = area.querySelector('#cl, #ncName'); if (f) f.focus();
+        });
 
-        const addLine = () => {
+        const addLine = pre => {
           const tr = document.createElement('tr');
-          tr.innerHTML = `<td><select data-f="p">${opts(prodOpts, '', 'Choose product…')}</select><div class="line-warn" data-f="w"></div></td>
-            <td><input data-f="q" type="number" step="any" min="0" class="num-in"></td>
-            <td><input data-f="r" type="number" step="any" min="0" class="num-in"></td>
-            <td class="num" data-f="a">—</td><td><button type="button" class="ghost small" data-rm>${I('x', 14)}</button></td>`;
+          tr.innerHTML = `<td><select data-f="p">${opts(prodOpts, pre ? pre.productId : '', 'Choose product…')}</select><div class="line-warn" data-f="w"></div></td>
+            <td><input data-f="q" type="number" step="any" min="0" class="num-in" value="${pre ? pre.qty : ''}"></td>
+            <td><input data-f="r" type="number" step="any" min="0" class="num-in" value="${pre ? pre.price : ''}"></td>
+            <td class="num" data-f="a">—</td><td><button type="button" class="ghost small" data-rm title="Remove">${I('x', 14)}</button></td>`;
           tb.appendChild(tr);
-          tr.querySelector('[data-f=p]').onchange = e => { const pr = C.byId(d.products, e.target.value); if (pr) tr.querySelector('[data-f=r]').value = pr.salePrice || ''; recalc(); tr.querySelector('[data-f=q]').focus(); };
-          tr.querySelector('[data-rm]').onclick = () => { tr.remove(); recalc(); };
+          const sel = tr.querySelector('[data-f=p]');
+          const setReq = () => { const on = !!sel.value; tr.querySelector('[data-f=q]').required = on; tr.querySelector('[data-f=r]').required = on; };
+          sel.onchange = e => {
+            const pr = C.byId(d.products, e.target.value); if (pr) tr.querySelector('[data-f=r]').value = pr.salePrice || '';
+            setReq(); if (tr === tb.lastElementChild && sel.value) addLine();
+            recalc(); tr.querySelector('[data-f=q]').focus();
+          };
+          tr.querySelector('[data-rm]').onclick = () => { tr.remove(); if (!tb.children.length) addLine(); recalc(); };
           tr.querySelectorAll('input').forEach(i => i.oninput = recalc);
+          setReq();
         };
+        const named = () => st.mode === 'existing' ? !!st.client : st.mode === 'new' ? !!st.name.trim() : false;
         const recalc = () => {
           let sub = 0; const usedQty = {};
           tb.querySelectorAll('tr').forEach(tr => {
@@ -407,50 +443,59 @@
             const a = q * C.num(tr.querySelector('[data-f=r]').value);
             tr.querySelector('[data-f=a]').textContent = a ? M(a) : '—'; sub += a;
             usedQty[pid] = (usedQty[pid] || 0) + q;
-            const w = tr.querySelector('[data-f=w]');
-            w.textContent = pid && usedQty[pid] > (stock[pid] || 0) ? 'Only ' + Q(stock[pid] || 0) + ' in stock' : '';
+            tr.querySelector('[data-f=w]').textContent = pid && usedQty[pid] > (stock[pid] || 0) + 1e-9 ? 'Only ' + Q(stock[pid] || 0) + ' in stock' : '';
           });
           const tot = Math.max(0, C.round2(sub - C.num(form.discount.value)));
           if (!paidTouched) form.paid.value = tot;
           const paid = C.num(form.paid.value), due = Math.max(0, C.round2(tot - paid));
           form.querySelector('#sub').textContent = M(sub);
           form.querySelector('#tot').textContent = M(tot);
-          const named = !!cl.value.trim();
-          const st = form.querySelector('#status');
-          if (!tot) st.innerHTML = '';
-          else if (paid > tot + 0.001) st.innerHTML = `<div class="st bad">${I('alert', 18)}<div><b>Received is more than the total</b><span>Check the amount.</span></div></div>`;
-          else if (due <= 0.009) st.innerHTML = `<div class="st good">${I('check', 18)}<div><b>Fully paid</b><span>This is a complete cash sale.</span></div></div>`;
-          else if (!named) st.innerHTML = `<div class="st bad">${I('alert', 18)}<div><b>Not fully paid — ${M(due)} short</b><span>Walk-in sales must be paid in full. Type the client's name above to put ${M(due)} on udhaar.</span></div></div>`;
-          else if (paid > 0.009) st.innerHTML = `<div class="st warn">${I('clock', 18)}<div><b>Partly paid — ${M(due)} goes to udhaar</b><span>${M(paid)} received now.</span></div></div>`;
-          else st.innerHTML = `<div class="st bad">${I('clock', 18)}<div><b>Not paid — full ${M(due)} goes to udhaar</b><span>Nothing received now.</span></div></div>`;
+          const box = form.querySelector('#status');
+          const who = st.mode === 'walk' ? 'Walk-in' : 'client';
+          if (!tot) box.innerHTML = '';
+          else if (paid > tot + 0.001) box.innerHTML = `<div class="st bad">${I('alert', 18)}<div><b>Received is more than the total</b><span>Check the amount.</span></div></div>`;
+          else if (due <= 0.009) box.innerHTML = `<div class="st good">${I('check', 18)}<div><b>Fully paid</b><span>Complete cash sale.</span></div></div>`;
+          else if (st.mode === 'walk') box.innerHTML = `<div class="st bad">${I('alert', 18)}<div><b>${M(due)} not paid</b><span>A walk-in must pay in full. Choose <b>Existing client</b> or <b>New client</b> to put ${M(due)} on udhaar.</span></div></div>`;
+          else if (!named()) box.innerHTML = `<div class="st warn">${I('alert', 18)}<div><b>${M(due)} goes to udhaar</b><span>Choose the ${who} first.</span></div></div>`;
+          else if (paid > 0.009) box.innerHTML = `<div class="st warn">${I('clock', 18)}<div><b>Partly paid — ${M(due)} goes to udhaar</b><span>${M(paid)} received now.</span></div></div>`;
+          else box.innerHTML = `<div class="st bad">${I('clock', 18)}<div><b>Not paid — full ${M(due)} goes to udhaar</b><span>Nothing received now.</span></div></div>`;
           const after = form.querySelector('#after');
-          if (named && due > 0.009) {
-            const base = form._client ? C.customerBalance(d, form._client, 'all') : 0;
+          if (named() && due > 0.009) {
+            let base = st.mode === 'existing' ? C.customerBalance(d, st.client, 'all') : 0;
+            if (editing && editing.customerId && editing.customerId === st.client) base -= C.num(editing.total) - C.num(editing.paid);
             after.innerHTML = `Client's udhaar after this sale: <b class="neg">${M(base + due)}</b>`;
           } else after.innerHTML = '';
           form._total = tot;
         };
-        form.querySelector('#addLine').onclick = addLine;
+        form._recalc = recalc;
+        form.querySelector('#addLine').onclick = () => { addLine(); tb.lastElementChild.querySelector('select').focus(); };
         form.querySelector('#payFull').onclick = () => { paidTouched = true; form.paid.value = form._total || 0; recalc(); };
         form.querySelector('#payNone').onclick = () => { paidTouched = true; form.paid.value = 0; recalc(); };
         form.discount.oninput = recalc;
         form.paid.oninput = () => { paidTouched = true; recalc(); };
-        form.querySelector('#savePrint').onclick = () => { form._print = true; form.requestSubmit(); };
-        addLine(); addLine();
+        const sp = form.querySelector('#savePrint'); if (sp) sp.onclick = () => { form._print = true; form.requestSubmit(); };
+        if (editing) {
+          const g = {};
+          (editing.items || []).forEach(it => { const k = it.productId + '|' + it.unitPrice; if (!g[k]) g[k] = { productId: it.productId, qty: 0, price: it.unitPrice }; g[k].qty = C.round2(g[k].qty + C.num(it.qty)); });
+          Object.values(g).forEach(addLine);
+        }
+        addLine();
         form._lines = () => Array.from(tb.querySelectorAll('tr')).map(tr => ({
           productId: tr.querySelector('[data-f=p]').value, qty: C.num(tr.querySelector('[data-f=q]').value), price: C.num(tr.querySelector('[data-f=r]').value)
-        })).filter(l => l.productId || l.qty);
-        showClient();
-        setTimeout(() => (pre ? tb.querySelector('select') : cl).focus(), 30);
+        })).filter(l => l.productId);
+        drawClient();
+        setTimeout(() => (st.mode === 'existing' && !st.client ? area.querySelector('#cl') : tb.querySelector('select')).focus(), 30);
       },
       onSubmit(fd, form) {
-        const lines = form._lines();
+        const st = form._st, lines = form._lines();
         if (!lines.length) return 'Add at least one item.';
+        if (st.mode === 'existing' && !st.client) return 'Choose the client, or switch to Walk-in or New client.';
+        if (st.mode === 'new' && !st.name.trim()) return "Enter the new client's name.";
+        const pool = editing ? Object.assign({}, d, { sales: d.sales.filter(x => x.id !== editing.id) }) : d;
         const items = [];
         for (const l of lines) {
-          if (!l.productId) return 'Choose a product on every line.';
           if (l.qty <= 0) return 'Enter a quantity for ' + prodName(l.productId) + '.';
-          const a = C.allocate(d, own(), l.productId, l.qty, fd.date, items);
+          const a = C.allocate(pool, own(), l.productId, l.qty, fd.date, items);
           if (!a.ok) return prodName(l.productId) + ': ' + a.error;
           a.parts.forEach(pt => items.push({ productId: l.productId, batchId: pt.batchId, qty: pt.qty, unitPrice: l.price, unitCost: pt.unitCost }));
         }
@@ -458,23 +503,21 @@
         const discount = C.num(fd.discount);
         const total = C.round2(subtotal - discount);
         const paid = C.num(fd.paid);
-        const name = (fd.clientName || '').trim();
         if (total < 0) return 'Discount is more than the bill.';
         if (paid > total + 0.001) return 'Amount received is more than the total.';
-        if (!name && paid + 0.001 < total) return "Walk-in sales must be paid in full. Type the client's name to give udhaar.";
+        if (st.mode === 'walk' && paid + 0.001 < total) return 'A walk-in must pay in full. Choose Existing client or New client to give udhaar.';
         let customerId = '';
-        if (name) {
-          const ex = form._client ? C.byId(d.customers, form._client) : C.live(d.customers).find(c => c.name.toLowerCase() === name.toLowerCase());
+        if (st.mode === 'existing') customerId = st.client;
+        if (st.mode === 'new') {
+          const ex = C.live(d.customers).find(c => c.name.toLowerCase() === st.name.trim().toLowerCase());
           if (ex) customerId = ex.id;
-          else {
-            const c = C.stamp({ id: C.uid(), name, type: form._newType || 'Farmer', phone: form._ncPhone || '', village: form._ncVillage || '', notes: '', openingBalance: 0 });
-            d.customers.push(c); customerId = c.id;
-          }
+          else { const c = C.stamp({ id: C.uid(), name: st.name.trim(), type: st.type, phone: st.phone, village: st.village, notes: '', openingBalance: 0 }); d.customers.push(c); customerId = c.id; }
         }
-        const rec = C.stamp({ id: C.uid(), shopId: own(), date: fd.date, invoiceNo: fd.invoiceNo, customerId, items, discount, total, paid, notes: fd.notes });
-        d.sales.push(rec);
-        const st = C.saleStatus(rec);
-        commit(st === 'paid' ? 'Sale saved — fully paid' : 'Sale saved — ' + M(total - paid) + ' added to udhaar');
+        const fields = { date: fd.date, invoiceNo: fd.invoiceNo, customerId, items, discount, total, paid, notes: fd.notes };
+        let rec;
+        if (editing) { rec = Object.assign(editing, fields); C.stamp(rec); }
+        else { rec = C.stamp(Object.assign({ id: C.uid(), shopId: own() }, fields)); d.sales.push(rec); }
+        commit((editing ? 'Sale updated — ' : 'Sale saved — ') + (C.saleStatus(rec) === 'paid' ? 'fully paid' : M(total - paid) + ' on udhaar'));
         if (form._print) setTimeout(() => printHTML(receiptHTML(rec)), 80);
         else setTimeout(() => viewSale(rec.id), 50);
       }
@@ -510,12 +553,18 @@
       return `<tr><td>${esc(prodName(it.productId))}</td><td>${esc(b.batchNo || '')}</td><td>${fmtDate(b.expiry)}</td><td class="num">${Q(it.qty)}</td><td class="num">${M(it.unitPrice)}</td></tr>`;
     }).join('');
     openModal({
-      title: 'Sale ' + (s.invoiceNo || ''), wide: true,
+      title: 'Sale ' + (s.invoiceNo || '') + ' · ' + fmtDate(s.date), wide: true,
       body: `<div class="two-col"><div>${receiptHTML(s)}</div><div><h4 style="margin-top:0">Batches used</h4>
-        <table><thead><tr><th>Product</th><th>Batch</th><th>Expiry</th><th class="num">Qty</th><th class="num">Rate</th></tr></thead><tbody>${batchInfo}</tbody></table>
-        ${s.notes ? `<p class="hint">Notes: ${esc(s.notes)}</p>` : ''}</div></div>`,
-      extraFoot: '<button type="button" class="primary" id="printBtn">Print receipt</button>',
-      onOpen(form) { form.querySelector('#printBtn').onclick = () => printHTML(receiptHTML(s)); }
+        <div class="table-wrap"><table><thead><tr><th>Product</th><th>Batch</th><th>Expiry</th><th class="num">Qty</th><th class="num">Rate</th></tr></thead><tbody>${batchInfo}</tbody></table></div>
+        <div style="margin-top:14px">${statusPill(s)}</div>${s.notes ? `<p class="hint">Notes: ${esc(s.notes)}</p>` : ''}</div></div>`,
+      extraFoot: `${s.shopId === own() ? `<button type="button" class="danger" id="voidB">${I('trash', 15)} Cancel sale</button><button type="button" id="editB">${I('edit', 15)} Edit</button>` : ''}
+        ${C.saleStatus(s) !== 'paid' && s.customerId ? `<button type="button" id="colB">${I('coins', 15)} Collect payment</button>` : ''}<button type="button" class="primary" id="printBtn">${I('printer', 15)} Print</button>`,
+      onOpen(form) {
+        form.querySelector('#printBtn').onclick = () => printHTML(receiptHTML(s));
+        const e = form.querySelector('#editB'); if (e) e.onclick = () => newSale(null, s.id);
+        const v = form.querySelector('#voidB'); if (v) v.onclick = () => ACT.voidSale({ dataset: { id: s.id } });
+        const c = form.querySelector('#colB'); if (c) c.onclick = () => paymentForm('customer', s.customerId, C.round2(s.total - s.paid));
+      }
     });
   }
   function printHTML(html) { const pa = document.getElementById('printArea'); pa.innerHTML = html; window.print(); }
@@ -528,7 +577,7 @@
     const list = byDateDesc(C.live(D().purchases).filter(x => C.inShop(x, S.shop) && C.inRange(x, p.from || C.monthStart(), p.to || C.today())));
     const rows = list.map(x => {
       const due = C.round2(x.total - x.paid);
-      return `<tr><td>${fmtDate(x.date)}</td><td>${esc(x.invoiceNo)} ${shopTag(x)}</td><td>${esc(supName(x.supplierId))}</td><td>${(x.items || []).length} item(s)</td>
+      return `<tr class="click" data-act="viewPurchase" data-id="${x.id}"><td class="muted">${fmtDate(x.date)}</td><td><b>${esc(x.invoiceNo || '—')}</b> ${shopTag(x)}</td><td>${esc(supName(x.supplierId))}</td><td>${(x.items || []).length} item(s)</td>
       <td class="num">${M(x.total)}</td><td class="num">${M(x.paid)}</td><td class="num ${due > 0 ? 'pos' : ''}">${due > 0 ? M(due) : '-'}</td>
       <td class="num actions"><button class="ghost small" data-act="viewPurchase" data-id="${x.id}" title="View">${I('eye', 15)}</button>
       ${x.shopId === own() ? `<button class="ghost small danger" data-act="voidPurchase" data-id="${x.id}" title="Cancel purchase">${I('trash', 15)}</button>` : ''}</td></tr>`;
@@ -542,69 +591,83 @@
       <tfoot><tr><td colspan="4">${list.length} purchase(s)</td><td class="num">${M(C.sum(list, x => x.total))}</td><td class="num">${M(C.sum(list, x => x.paid))}</td><td class="num">${M(C.sum(list, x => x.total - x.paid))}</td><td></td></tr></tfoot></table>`
       : '<div class="empty">No purchases in this period. Stock comes in through purchases.</div>'}</div>`;
   }
-  function newPurchase() {
+  function newPurchase(editId) {
     const d = D();
+    const editing = editId ? C.byId(d.purchases, editId) : null;
     const products = sortedLive(d.products, 'name');
     if (!products.length) return toast('Add products first (Stock & Products).', true);
+    const used = {};
+    if (editing) C.batches(d, 'all').filter(b => b.purchaseId === editing.id).forEach(b => { if (b.sold > 0 || b.adjusted !== 0) used[b.id] = b; });
+    const locked = Object.keys(used).length > 0;
     const prodOpts = products.map(p => ({ value: p.id, label: p.name + (p.unit ? ' (' + p.unit + ')' : '') }));
     const supOpts = [{ value: '', label: 'Cash purchase (no supplier account)' }].concat(sortedLive(d.suppliers, 'name').map(s => ({ value: s.id, label: s.name })));
-    const defSup = (sortedLive(d.suppliers, 'name')[0] || {}).id || '';
+    const defSup = editing ? editing.supplierId : ((sortedLive(d.suppliers, 'name')[0] || {}).id || '');
     openModal({
-      title: 'New purchase (stock in)', wide: true, submit: 'Save purchase',
-      body: `<div class="grid3">
-        <div class="field"><label>Date</label><input type="date" name="date" value="${C.today()}" required></div>
+      title: editing ? 'Edit purchase ' + (editing.invoiceNo || '') : 'New purchase (stock in)', wide: true, submit: editing ? 'Save changes' : 'Save purchase',
+      body: `${locked ? `<div class="note">${I('alert', 16)} Some stock from this purchase is already sold or written off, so products and quantities are locked. You can still change the other details.</div>` : ''}
+        <div class="grid3">
+        <div class="field"><label>Date</label><input type="date" name="date" value="${editing ? editing.date : C.today()}" required></div>
         <div class="field"><label>Supplier</label><select name="supplierId">${opts(supOpts, defSup)}</select></div>
-        <div class="field"><label>Supplier invoice no.</label><input name="invoiceNo"></div></div>
-        <table class="lines"><thead><tr><th style="width:34%">Product</th><th>Batch no.</th><th>Expiry date</th><th class="num">Qty</th><th class="num">Cost per unit</th><th class="num">Amount</th><th></th></tr></thead><tbody id="lines"></tbody></table>
-        <button type="button" class="ghost small" id="addLine" style="margin-top:6px">${I('plus', 14)} Add item</button>
+        <div class="field"><label>Supplier invoice no.</label><input name="invoiceNo" value="${esc(editing ? editing.invoiceNo : '')}"></div></div>
+        <div class="table-wrap lines-wrap"><table class="lines"><thead><tr><th style="width:32%">Product</th><th>Batch no.</th><th>Expiry date</th><th class="num">Qty</th><th class="num">Cost per unit</th><th class="num">Amount</th><th></th></tr></thead><tbody id="lines"></tbody></table></div>
+        ${locked ? '' : `<button type="button" class="ghost small" id="addLine" style="margin-top:6px">${I('plus', 14)} Add item</button>`}
         <div class="totals"><div class="row grand"><span>Total</span><span id="tot">Rs 0</span></div>
-          <div class="row"><span>Paid now</span><input type="number" step="any" min="0" name="paid" value="0"></div>
-          <div class="row"><span>Still owed to supplier</span><b id="due" class="pos">Rs 0</b></div></div>
-        <div class="field"><label>Notes</label><input name="notes" placeholder="Optional"></div>`,
+          <div class="row"><span>Paid now</span><input type="number" step="any" min="0" name="paid" value="${editing ? C.num(editing.paid) : 0}" required></div>
+          <div class="row"><span>Still owed to supplier</span><b id="due" class="neg">Rs 0</b></div></div>
+        <div class="field"><label>Notes</label><input name="notes" placeholder="Optional" value="${esc(editing ? editing.notes : '')}"></div>`,
       onOpen(form) {
         const tb = form.querySelector('#lines');
-        const addLine = () => {
+        let paidTouched = !!editing;
+        const addLine = pre => {
           const tr = document.createElement('tr');
-          tr.innerHTML = `<td><select data-f="p">${opts(prodOpts, '', 'Choose product…')}</select></td>
-            <td><input data-f="b" style="width:100px"></td><td><input data-f="e" type="date"></td>
-            <td><input data-f="q" type="number" step="any" min="0" style="width:80px;text-align:right"></td>
-            <td><input data-f="c" type="number" step="any" min="0" style="width:100px;text-align:right"></td>
-            <td class="num" data-f="a">-</td><td><button type="button" class="ghost small" data-rm>${Viz.icon('x', 14)}</button></td>`;
+          const lock = pre && used[pre.id];
+          if (pre) tr.dataset.id = pre.id;
+          tr.innerHTML = `<td><select data-f="p" ${lock || locked ? 'disabled' : ''}>${opts(prodOpts, pre ? pre.productId : '', 'Choose product…')}</select></td>
+            <td><input data-f="b" style="width:100px" value="${esc(pre ? pre.batchNo : '')}"></td><td><input data-f="e" type="date" value="${pre ? pre.expiry || '' : ''}"></td>
+            <td><input data-f="q" type="number" step="any" min="0" class="num-in" style="width:80px" value="${pre ? pre.qty : ''}" ${lock || locked ? 'disabled' : ''}></td>
+            <td><input data-f="c" type="number" step="any" min="0" class="num-in" value="${pre ? pre.unitCost : ''}"></td>
+            <td class="num" data-f="a">—</td><td>${locked ? '' : `<button type="button" class="ghost small" data-rm title="Remove">${Viz.icon('x', 14)}</button>`}</td>`;
           tb.appendChild(tr);
-          tr.querySelector('[data-rm]').onclick = () => { tr.remove(); recalc(); };
+          const sel = tr.querySelector('[data-f=p]');
+          const setReq = () => { const on = !!sel.value; tr.querySelector('[data-f=q]').required = on; tr.querySelector('[data-f=c]').required = on; };
+          sel.onchange = () => { setReq(); if (!locked && tr === tb.lastElementChild && sel.value) addLine(); recalc(); tr.querySelector('[data-f=b]').focus(); };
+          const rm = tr.querySelector('[data-rm]'); if (rm) rm.onclick = () => { tr.remove(); if (!tb.children.length) addLine(); recalc(); };
           tr.querySelectorAll('input').forEach(i => i.oninput = recalc);
+          setReq();
         };
         const recalc = () => {
           let tot = 0;
-          tb.querySelectorAll('tr').forEach(tr => { const a = C.num(tr.querySelector('[data-f=q]').value) * C.num(tr.querySelector('[data-f=c]').value); tr.querySelector('[data-f=a]').textContent = a ? M(a) : '-'; tot += a; });
+          tb.querySelectorAll('tr').forEach(tr => { const a = C.num(tr.querySelector('[data-f=q]').value) * C.num(tr.querySelector('[data-f=c]').value); tr.querySelector('[data-f=a]').textContent = a ? M(a) : '—'; tot += a; });
           tot = C.round2(tot);
-          if (!form.supplierId.value) form.paid.value = tot;
+          if (!form.supplierId.value || !paidTouched) form.paid.value = form.supplierId.value ? (paidTouched ? form.paid.value : 0) : tot;
           form.querySelector('#tot').textContent = M(tot);
           form.querySelector('#due').textContent = M(Math.max(0, tot - C.num(form.paid.value)));
         };
-        form.querySelector('#addLine').onclick = addLine;
-        form.paid.oninput = recalc; form.supplierId.onchange = recalc;
-        addLine(); addLine(); addLine();
+        const al = form.querySelector('#addLine'); if (al) al.onclick = () => { addLine(); tb.lastElementChild.querySelector('select').focus(); };
+        form.paid.oninput = () => { paidTouched = true; recalc(); }; form.supplierId.onchange = recalc;
+        if (editing) (editing.items || []).forEach(addLine);
+        if (!locked) addLine();
         form._lines = () => Array.from(tb.querySelectorAll('tr')).map(tr => ({
-          productId: tr.querySelector('[data-f=p]').value, batchNo: tr.querySelector('[data-f=b]').value.trim(), expiry: tr.querySelector('[data-f=e]').value,
+          id: tr.dataset.id || '', productId: tr.querySelector('[data-f=p]').value, batchNo: tr.querySelector('[data-f=b]').value.trim(), expiry: tr.querySelector('[data-f=e]').value,
           qty: C.num(tr.querySelector('[data-f=q]').value), unitCost: C.num(tr.querySelector('[data-f=c]').value)
-        })).filter(l => l.productId || l.qty);
+        })).filter(l => l.productId);
+        recalc();
       },
       onSubmit(fd, form) {
         const lines = form._lines();
         if (!lines.length) return 'Add at least one item.';
         for (const l of lines) {
-          if (!l.productId) return 'Choose a product on every line.';
           if (l.qty <= 0) return 'Enter a quantity for ' + prodName(l.productId) + '.';
           if (l.expiry && l.expiry < fd.date) return prodName(l.productId) + ': expiry date is before the purchase date.';
         }
-        const items = lines.map(l => Object.assign({ id: C.uid() }, l));
+        const items = lines.map(l => Object.assign({}, l, { id: l.id || C.uid() }));
         const total = C.sum(items, i => i.qty * i.unitCost);
         const paid = C.num(fd.paid);
         if (paid > total + 0.001) return 'Paid amount is more than the total.';
         if (!fd.supplierId && paid + 0.001 < total) return 'Choose a supplier if part of this purchase is unpaid.';
-        d.purchases.push(C.stamp({ id: C.uid(), shopId: own(), date: fd.date, supplierId: fd.supplierId, invoiceNo: fd.invoiceNo, items, total, paid, notes: fd.notes }));
-        commit('Purchase saved. Stock updated.');
+        const fields = { date: fd.date, supplierId: fd.supplierId, invoiceNo: fd.invoiceNo, items, total, paid, notes: fd.notes };
+        if (editing) { Object.assign(editing, fields); C.stamp(editing); commit('Purchase updated'); }
+        else { d.purchases.push(C.stamp(Object.assign({ id: C.uid(), shopId: own() }, fields))); commit('Purchase saved. Stock updated.'); }
       }
     });
   }
@@ -613,10 +676,15 @@
     const bs = C.batches(D(), 'all');
     const rows = (x.items || []).map(it => { const b = bs.find(z => z.id === it.id) || {}; return `<tr><td>${esc(prodName(it.productId))}</td><td>${esc(it.batchNo)}</td><td>${fmtDate(it.expiry)}</td><td class="num">${Q(it.qty)}</td><td class="num">${M(it.unitCost)}</td><td class="num">${M(it.qty * it.unitCost)}</td><td class="num">${Q(b.qty)}</td></tr>`; }).join('');
     openModal({
-      title: 'Purchase ' + (x.invoiceNo || ''), wide: true,
+      title: 'Purchase ' + (x.invoiceNo || '') + ' · ' + fmtDate(x.date), wide: true,
       body: `<p><b>${esc(supName(x.supplierId))}</b> · ${fmtDate(x.date)} · ${esc(C.shopName(D(), x.shopId))}</p>
       <table><thead><tr><th>Product</th><th>Batch</th><th>Expiry</th><th class="num">Qty</th><th class="num">Cost</th><th class="num">Amount</th><th class="num">Left now</th></tr></thead><tbody>${rows}</tbody>
-      <tfoot><tr><td colspan="5">Total · Paid ${M(x.paid)}</td><td class="num">${M(x.total)}</td><td></td></tr></tfoot></table>${x.notes ? `<p class="hint">Notes: ${esc(x.notes)}</p>` : ''}`
+      <tfoot><tr><td colspan="5">Total · Paid ${M(x.paid)}</td><td class="num">${M(x.total)}</td><td></td></tr></tfoot></table>${x.notes ? `<p class="hint">Notes: ${esc(x.notes)}</p>` : ''}`,
+      extraFoot: x.shopId === own() ? `<button type="button" class="danger" id="voidB">${I('trash', 15)} Cancel purchase</button><button type="button" class="primary" id="editB">${I('edit', 15)} Edit</button>` : '',
+      onOpen(form) {
+        const e = form.querySelector('#editB'); if (e) e.onclick = () => newPurchase(x.id);
+        const v = form.querySelector('#voidB'); if (v) v.onclick = () => ACT.voidPurchase({ dataset: { id: x.id } });
+      }
     });
   }
 
@@ -658,9 +726,9 @@
     openModal({
       title: p.id ? 'Edit product' : 'Add product', submit: 'Save',
       body: `<div class="field"><label>Product name</label><input name="name" value="${esc(p.name)}" required></div>
-        <div class="grid2"><div class="field"><label>Category</label><select name="category">${opts(C.PRODUCT_CATEGORIES, p.category || 'Insecticide')}</select></div>
-        <div class="field"><label>Unit</label><select name="unit">${opts(C.UNITS, p.unit || 'Bottle')}</select></div>
-        <div class="field"><label>Sale price (Rs per unit)</label><input type="number" step="any" min="0" name="salePrice" value="${esc(p.salePrice || '')}"></div>
+        <div class="grid2"><div class="field"><label>Category</label><select name="category" required>${opts(C.PRODUCT_CATEGORIES, p.category || 'Insecticide')}</select></div>
+        <div class="field"><label>Unit</label><select name="unit" required>${opts(C.UNITS, p.unit || 'Bottle')}</select></div>
+        <div class="field"><label>Sale price (Rs per unit)</label><input type="number" step="any" min="0" name="salePrice" value="${esc(p.salePrice || '')}" required></div>
         <div class="field"><label>Reorder when stock falls to</label><input type="number" step="any" min="0" name="reorderLevel" value="${esc(p.reorderLevel || '')}"></div></div>
         <div class="field"><label>Notes</label><input name="notes" value="${esc(p.notes)}" placeholder="e.g. pack size, company"></div>`,
       onSubmit(fd) {
@@ -704,8 +772,8 @@
       title: 'Write off stock — ' + prodName(b.productId), submit: 'Write off',
       body: `<p class="hint">Batch ${esc(b.batchNo || '-')} · ${Q(b.qty)} left · expiry ${fmtDate(b.expiry)}</p>
         <div class="grid2"><div class="field"><label>Quantity to remove</label><input type="number" step="any" min="0" name="qty" value="${b.qty}" required></div>
-        <div class="field"><label>Date</label><input type="date" name="date" value="${C.today()}"></div></div>
-        <div class="field"><label>Reason</label><select name="reason">${opts(['Expired', 'Damaged / leaked', 'Returned to company', 'Stock count correction', 'Other'])}</select></div>
+        <div class="field"><label>Date</label><input type="date" name="date" value="${C.today()}" required></div></div>
+        <div class="field"><label>Reason</label><select name="reason" required>${opts(['Expired', 'Damaged / leaked', 'Returned to company', 'Stock count correction', 'Other'])}</select></div>
         <p class="hint">The cost of written-off stock is counted as a loss in reports.</p>`,
       onSubmit(fd) {
         const q = C.num(fd.qty);
@@ -724,7 +792,7 @@
     const all = sortedLive(d.customers, 'name').map(c => ({ c, bal: C.customerBalance(d, c.id, S.shop), last: C.customerLastPayment(d, c.id) }));
     const list = all.filter(x => (tab === 'all' || (tab === 'udhaar' ? x.bal > 0.009 : x.c.type === tab)) && (!q || (x.c.name + ' ' + (x.c.village || '') + ' ' + (x.c.phone || '')).toLowerCase().includes(q)));
     const withU = all.filter(x => x.bal > 0.009);
-    const rows = list.map(x => `<tr class="click" data-act="openCustomer" data-id="${x.c.id}"><td><div class="who">${avatar(x.c.name)}<div><b>${esc(x.c.name)}</b><div class="hint">${esc(x.c.phone || '')}</div></div></div></td>
+    const rows = list.map(x => `<tr class="click" data-act="clientModal" data-id="${x.c.id}"><td><div class="who">${avatar(x.c.name)}<div><b>${esc(x.c.name)}</b><div class="hint">${esc(x.c.phone || '')}</div></div></div></td>
       <td>${typePill(x.c.type)}</td><td class="muted">${esc(x.c.village || '')}</td>
       <td class="muted">${fmtDate(x.last) || '—'}</td><td class="num ${x.bal > 0.009 ? 'neg' : 'muted'}">${x.bal > 0.009 ? M(x.bal) : x.bal < -0.009 ? 'Advance ' + M(-x.bal) : 'Settled'}</td></tr>`).join('');
     const tabs = [['all', 'All', all.length], ['udhaar', 'With udhaar', withU.length]].concat(C.CLIENT_TYPES.map(t => [t, t + 's', all.filter(x => x.c.type === t).length]))
@@ -751,7 +819,7 @@
     openModal({
       title: (rec.id ? 'Edit ' : 'Add ') + (isC ? 'client' : 'supplier'), submit: 'Save',
       body: `<div class="field"><label>Name</label><input name="name" value="${esc(rec.name)}" required></div>
-        <div class="grid2">${isC ? `<div class="field"><label>Client type</label><select name="type">${opts(C.CLIENT_TYPES, rec.type || 'Farmer')}</select></div>` : ''}
+        <div class="grid2">${isC ? `<div class="field"><label>Client type</label><select name="type" required>${opts(C.CLIENT_TYPES, rec.type || 'Farmer')}</select></div>` : ''}
         <div class="field"><label>Phone</label><input name="phone" value="${esc(rec.phone)}"></div>
         ${isC ? `<div class="field"><label>Village / area</label><input name="village" value="${esc(rec.village)}"></div>` : ''}</div>
         <div class="field"><label>${isC ? 'Old udhaar this client already owes (opening balance)' : 'Amount you already owe this supplier (opening balance)'}</label>
@@ -781,7 +849,7 @@
     const tr = rows.slice().reverse().map(r => {
       const sale = isC && r.ref ? C.byId(d.sales, r.ref) : null;
       const pay = r.ref ? C.byId(d[payColl], r.ref) : null;
-      return `<tr><td class="muted">${fmtDate(r.date) || '—'}</td><td>${esc(r.type)} ${r.shopId && shopCol() ? `<span class="pill">${esc(C.shopName(d, r.shopId))}</span>` : ''} ${sale ? statusPill(sale) : ''}${r.notes ? `<div class="hint">${esc(r.notes)}</div>` : ''}</td>
+      return `<tr ${sale ? `class="click" data-act="viewSale" data-id="${r.ref}"` : pay ? `class="click" data-act="viewPayment" data-coll="${payColl}" data-id="${r.ref}"` : ''}><td class="muted">${fmtDate(r.date) || '—'}</td><td>${esc(r.type)} ${r.shopId && shopCol() ? `<span class="pill">${esc(C.shopName(d, r.shopId))}</span>` : ''} ${sale ? statusPill(sale) : ''}${r.notes ? `<div class="hint">${esc(r.notes)}</div>` : ''}</td>
       <td class="num">${(isC ? r.debit : r.credit) ? M(isC ? r.debit : r.credit) : ''}</td><td class="num ok">${(isC ? r.credit : r.debit) ? M(isC ? r.credit : r.debit) : ''}</td>
       <td class="num"><b>${M(r.balance)}</b></td>
       <td class="num actions">${pay && pay.shopId === own() ? `<button class="ghost small danger" data-act="delPayment" data-coll="${payColl}" data-id="${r.ref}">${I('trash', 15)}</button>` : sale ? `<button class="ghost small" data-act="viewSale" data-id="${r.ref}">${I('eye', 15)}</button>` : ''}</td></tr>`;
@@ -798,22 +866,27 @@
       </div>
       ${panel('Account history', tr ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Details</th><th class="num">${isC ? 'Bill amount' : 'Purchase amount'}</th><th class="num">Paid</th><th class="num">Balance</th><th></th></tr></thead><tbody>${tr}</tbody></table></div>` : empty('No entries yet.', 'clock'))}`;
   }
-  function paymentForm(kind, presetId, presetAmount) {
+  function paymentForm(kind, presetId, presetAmount, editRec) {
     const d = D(), isC = kind === 'customer';
     const list = sortedLive(isC ? d.customers : d.suppliers, 'name');
     if (!list.length) return toast(isC ? 'Add a client first.' : 'Add a supplier first.', true);
     const label = r => r.name + ' — balance ' + M(isC ? C.customerBalance(d, r.id, 'all') : C.supplierBalance(d, r.id, 'all'));
     openModal({
-      title: isC ? 'Receive payment from client' : 'Pay supplier', submit: 'Save payment',
+      title: editRec ? 'Edit payment' : isC ? 'Receive payment from client' : 'Pay supplier', submit: 'Save payment',
       body: `<div class="field"><label>${isC ? 'Client' : 'Supplier'}</label><select name="pid" required>${opts(list.map(r => ({ value: r.id, label: label(r) })), presetId || '', 'Choose…')}</select></div>
-        <div class="grid3"><div class="field"><label>Amount (Rs)</label><input type="number" step="any" min="0" name="amount" value="${presetAmount || ''}" required></div>
-        <div class="field"><label>Date</label><input type="date" name="date" value="${C.today()}"></div>
-        <div class="field"><label>Method</label><select name="method">${opts(C.PAY_METHODS)}</select></div></div>
-        <div class="field"><label>Notes</label><input name="notes"></div>`,
+        <div class="grid3"><div class="field"><label>Amount (Rs)</label><input type="number" step="any" min="0" name="amount" value="${editRec ? editRec.amount : presetAmount || ''}" required></div>
+        <div class="field"><label>Date</label><input type="date" name="date" value="${editRec ? editRec.date : C.today()}" required></div>
+        <div class="field"><label>Method</label><select name="method" required>${opts(C.PAY_METHODS, editRec ? editRec.method : 'Cash')}</select></div></div>
+        <div class="field"><label>Notes</label><input name="notes" value="${esc(editRec ? editRec.notes : '')}"></div>`,
       onSubmit(fd) {
         if (!fd.pid) return 'Choose who the payment is ' + (isC ? 'from.' : 'to.');
         const amt = C.num(fd.amount);
         if (amt <= 0) return 'Enter an amount.';
+        if (editRec) {
+          Object.assign(editRec, { date: fd.date, amount: amt, method: fd.method, notes: fd.notes });
+          editRec[isC ? 'customerId' : 'supplierId'] = fd.pid;
+          C.stamp(editRec); commit('Payment updated'); return;
+        }
         const rec = { id: C.uid(), shopId: own(), date: fd.date, amount: amt, method: fd.method, notes: fd.notes };
         rec[isC ? 'customerId' : 'supplierId'] = fd.pid;
         d[isC ? 'customerPayments' : 'supplierPayments'].push(C.stamp(rec));
@@ -824,7 +897,7 @@
   function viewSuppliers() {
     const d = D();
     const list = sortedLive(d.suppliers, 'name').map(s => ({ s, bal: C.supplierBalance(d, s.id, S.shop) }));
-    const rows = list.map(x => `<tr class="click" data-act="openSupplier" data-id="${x.s.id}"><td><b>${esc(x.s.name)}</b></td><td>${esc(x.s.phone || '')}</td><td>${esc(x.s.notes || '')}</td><td class="num ${x.bal > 0 ? 'pos' : 'ok'}">${M(x.bal)}</td></tr>`).join('');
+    const rows = list.map(x => `<tr class="click" data-act="supplierModal" data-id="${x.s.id}"><td><div class="who">${avatar(x.s.name)}<b>${esc(x.s.name)}</b></div></td><td>${esc(x.s.phone || '')}</td><td>${esc(x.s.notes || '')}</td><td class="num ${x.bal > 0 ? 'pos' : 'ok'}">${M(x.bal)}</td></tr>`).join('');
     return `<div class="panel"><div class="panel-head"><h3>Suppliers</h3><div class="toolbar"><button data-act="payPayment">${I('coins', 16)} Make payment</button><button class="primary" data-act="newSupplier">${I('plus', 16)} Add supplier</button></div></div>
       ${rows ? `<table><thead><tr><th>Supplier</th><th>Phone</th><th>Notes</th><th class="num">You owe</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="3">Total</td><td class="num">${M(C.sum(list, x => x.bal))}</td></tr></tfoot></table>` : '<div class="empty">No suppliers yet. Add the company distributor you buy from.</div>'}</div>`;
   }
@@ -837,7 +910,7 @@
     const list = byDateDesc(C.live(D().expenses).filter(e => C.inShop(e, S.shop) && C.inRange(e, p.from || C.monthStart(), p.to || C.today())));
     const byCat = {};
     list.forEach(e => { byCat[e.category] = (byCat[e.category] || 0) + C.num(e.amount); });
-    const rows = list.map(e => `<tr><td>${fmtDate(e.date)}</td><td>${esc(e.category)} ${shopTag(e)}</td><td>${esc(e.notes || '')}</td><td class="num">${M(e.amount)}</td>
+    const rows = list.map(e => `<tr class="click" data-act="viewExpense" data-id="${e.id}"><td class="muted">${fmtDate(e.date)}</td><td>${esc(e.category)} ${shopTag(e)}</td><td>${esc(e.notes || '')}</td><td class="num">${M(e.amount)}</td>
       <td class="num">${e.shopId === own() ? `<button class="ghost small" data-act="editExpense" data-id="${e.id}" title="Edit">${I('edit', 15)}</button><button class="ghost small danger" data-act="delExpense" data-id="${e.id}" title="Delete">${I('trash', 15)}</button>` : ''}</td></tr>`).join('');
     const catItems = Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, value: v }));
     const tot = C.sum(list, e => e.amount);
@@ -852,8 +925,8 @@
     const personal = coll === 'personalExpenses';
     openModal({
       title: (e.id ? 'Edit ' : 'Add ') + (personal ? 'personal expense' : 'shop expense'), submit: 'Save',
-      body: `<div class="grid3"><div class="field"><label>Date</label><input type="date" name="date" value="${e.date || C.today()}"></div>
-        <div class="field"><label>Category</label><select name="category">${opts(cats, e.category)}</select></div>
+      body: `<div class="grid3"><div class="field"><label>Date</label><input type="date" name="date" value="${e.date || C.today()}" required></div>
+        <div class="field"><label>Category</label><select name="category" required>${opts(cats, e.category)}</select></div>
         <div class="field"><label>Amount (Rs)</label><input type="number" step="any" min="0" name="amount" value="${esc(e.amount || '')}" required></div></div>
         <div class="field"><label>Notes</label><input name="notes" value="${esc(e.notes)}"></div>`,
       onSubmit(fd) {
@@ -925,7 +998,7 @@
       const p = S.params;
       const list = byDateDesc(C.live(d.personalExpenses).filter(e => C.inRange(e, p.from || C.monthStart(), p.to || C.today())));
       const ps = C.personalSummary(d, p.from || C.monthStart(), p.to || C.today());
-      const rows = list.map(e => `<tr><td>${fmtDate(e.date)}</td><td>${esc(e.category)}</td><td>${esc(e.notes || '')}</td><td class="num">${M(e.amount)}</td>
+      const rows = list.map(e => `<tr class="click" data-act="viewPersonal" data-id="${e.id}"><td class="muted">${fmtDate(e.date)}</td><td>${esc(e.category)}</td><td>${esc(e.notes || '')}</td><td class="num">${M(e.amount)}</td>
         <td class="num"><button class="ghost small" data-act="editPersonal" data-id="${e.id}" title="Edit">${I('edit', 15)}</button><button class="ghost small danger" data-act="delPersonal" data-id="${e.id}" title="Delete">${I('trash', 15)}</button></td></tr>`).join('');
       const cat = Object.entries(ps.byCategory).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${M(v)}</td></tr>`).join('');
       return tabs + `<div class="two-col" style="grid-template-columns:2fr 1fr"><div class="panel"><div class="panel-head"><div class="toolbar">${rangeBar('o')}</div><button class="primary" data-act="newPersonal">${I('plus', 16)} Add expense</button></div>
@@ -961,8 +1034,8 @@
     openModal({
       title: inv.id ? 'Edit investment' : 'New investment', submit: 'Save',
       body: `<div class="field"><label>Name</label><input name="name" value="${esc(inv.name)}" placeholder="e.g. Target Zarai shop, Plot in DHA, Rice mill partnership" required></div>
-        <div class="grid3"><div class="field"><label>Type</label><select name="type">${opts(C.INVESTMENT_TYPES, inv.type)}</select></div>
-        <div class="field"><label>Start date</label><input type="date" name="startDate" value="${inv.startDate || C.today()}"></div>
+        <div class="grid3"><div class="field"><label>Type</label><select name="type" required>${opts(C.INVESTMENT_TYPES, inv.type)}</select></div>
+        <div class="field"><label>Start date</label><input type="date" name="startDate" value="${inv.startDate || C.today()}" required></div>
         <div class="field"><label>My share (%)</label><input type="number" step="any" min="0" max="100" name="ownershipPct" value="${esc(inv.ownershipPct || 100)}"></div></div>
         ${inv.id ? '' : '<div class="field"><label>Amount invested at start (Rs)</label><input type="number" step="any" min="0" name="initial"></div>'}
         <div class="field"><label>Notes</label><input name="notes" value="${esc(inv.notes)}"></div>`,
@@ -984,10 +1057,10 @@
     if (!list.length) return toast('Add an investment first.', true);
     openModal({
       title: 'Add investment entry', submit: 'Save',
-      body: `<div class="field"><label>Investment</label><select name="investmentId">${opts(list.map(i => ({ value: i.id, label: i.name })), invId || '')}</select></div>
-        <div class="grid3"><div class="field"><label>Type of entry</label><select name="kind">${opts([{ value: 'invest', label: 'Put more money in' }, { value: 'return', label: 'Profit / return received' }, { value: 'withdraw', label: 'Took capital out' }])}</select></div>
+      body: `<div class="field"><label>Investment</label><select name="investmentId" required>${opts(list.map(i => ({ value: i.id, label: i.name })), invId || '')}</select></div>
+        <div class="grid3"><div class="field"><label>Type of entry</label><select name="kind" required>${opts([{ value: 'invest', label: 'Put more money in' }, { value: 'return', label: 'Profit / return received' }, { value: 'withdraw', label: 'Took capital out' }])}</select></div>
         <div class="field"><label>Amount (Rs)</label><input type="number" step="any" min="0" name="amount" required></div>
-        <div class="field"><label>Date</label><input type="date" name="date" value="${C.today()}"></div></div>
+        <div class="field"><label>Date</label><input type="date" name="date" value="${C.today()}" required></div></div>
         <div class="field"><label>Notes</label><input name="notes"></div>`,
       onSubmit(fd) {
         if (C.num(fd.amount) <= 0) return 'Enter an amount.';
@@ -1149,6 +1222,67 @@
     if (r && r.ok) toast('Saved ' + (r.path || 'file'));
   }
 
+  // ---------- record windows (click a row) ----------
+  const kv = rows => `<div class="kv">${rows.filter(r => r && r[1] !== undefined && r[1] !== '').map(([k, v]) => `<div><span>${esc(k)}</span><b>${v}</b></div>`).join('')}</div>`;
+  function viewExpense(id, coll) {
+    coll = coll || 'expenses';
+    const e = C.byId(D()[coll], id); if (!e) return;
+    const personal = coll === 'personalExpenses', mine = personal || e.shopId === own();
+    openModal({
+      title: (personal ? 'Personal expense' : 'Shop expense'),
+      body: `<div class="rec-hero"><div class="rec-amt">${M(e.amount)}</div><span class="pill">${esc(e.category)}</span></div>
+        ${kv([['Date', fmtDate(e.date)], ['Category', esc(e.category)], !personal ? ['Shop', esc(C.shopName(D(), e.shopId))] : null, ['Notes', esc(e.notes || '—')]])}`,
+      extraFoot: mine ? `<button type="button" class="danger" id="del">${I('trash', 15)} Delete</button><button type="button" class="primary" id="edit">${I('edit', 15)} Edit</button>` : '',
+      onOpen(form) {
+        if (!mine) return;
+        form.querySelector('#edit').onclick = () => expenseForm(e, coll, personal ? C.PERSONAL_CATEGORIES : C.EXPENSE_CATEGORIES);
+        form.querySelector('#del').onclick = () => confirmBox('Delete expense', `Delete ${esc(e.category)} expense of ${M(e.amount)}?`, 'Delete', () => { e.deleted = true; C.stamp(e); commit('Expense deleted'); });
+      }
+    });
+  }
+  function viewPayment(id, coll) {
+    const p = C.byId(D()[coll], id); if (!p) return;
+    const isC = coll === 'customerPayments', who = isC ? custName(p.customerId) : supName(p.supplierId), mine = p.shopId === own();
+    openModal({
+      title: isC ? 'Payment received' : 'Payment to supplier',
+      body: `<div class="rec-hero"><div class="rec-amt ok">${M(p.amount)}</div><span class="pill">${esc(p.method || 'Cash')}</span></div>
+        ${kv([[isC ? 'From client' : 'To supplier', esc(who)], ['Date', fmtDate(p.date)], ['Method', esc(p.method || 'Cash')], ['Shop', esc(C.shopName(D(), p.shopId))], ['Notes', esc(p.notes || '—')]])}`,
+      extraFoot: mine ? `<button type="button" class="danger" id="del">${I('trash', 15)} Delete</button><button type="button" class="primary" id="edit">${I('edit', 15)} Edit</button>` : '',
+      onOpen(form) {
+        if (!mine) return;
+        form.querySelector('#edit').onclick = () => paymentForm(isC ? 'customer' : 'supplier', isC ? p.customerId : p.supplierId, null, p);
+        form.querySelector('#del').onclick = () => confirmBox('Delete payment', `Delete this payment of ${M(p.amount)}?`, 'Delete', () => { p.deleted = true; C.stamp(p); commit('Payment deleted'); });
+      }
+    });
+  }
+  function partyModal(kind, id) {
+    const d = D(), isC = kind === 'customer';
+    const r = C.byId(isC ? d.customers : d.suppliers, id); if (!r) return;
+    const rows = isC ? C.customerLedger(d, id, 'all') : C.supplierLedger(d, id, 'all');
+    const bal = rows.length ? rows[rows.length - 1].balance : 0;
+    const bought = C.sum(rows, x => isC ? x.debit : x.credit), paid = C.sum(rows, x => isC ? x.credit : x.debit);
+    const recent = rows.slice(-6).reverse().map(x => `<tr><td class="muted">${fmtDate(x.date) || '—'}</td><td>${esc(x.type)}</td><td class="num">${M(isC ? x.debit : x.credit) === 'Rs 0' ? '' : M(isC ? x.debit : x.credit)}</td><td class="num ok">${(isC ? x.credit : x.debit) ? M(isC ? x.credit : x.debit) : ''}</td><td class="num"><b>${M(x.balance)}</b></td></tr>`).join('');
+    openModal({
+      title: isC ? 'Client' : 'Supplier', wide: true,
+      body: `<div class="profile flat">${avatar(r.name, true)}<div class="profile-main"><h2>${esc(r.name)} ${isC ? typePill(r.type) : ''}</h2><div class="hint">${esc([r.village, r.phone, r.notes].filter(Boolean).join(' · ') || 'No contact details')}</div></div></div>
+        <div class="mini-kpis"><div><span>${isC ? 'Udhaar balance' : 'You owe'}</span><b class="${bal > 0.009 ? 'neg' : 'ok'}">${M(bal)}</b></div><div><span>${isC ? 'Total bought' : 'Total purchases'}</span><b>${M(bought)}</b></div><div><span>Total paid</span><b>${M(paid)}</b></div></div>
+        <h4 class="sec">Recent activity</h4>${recent ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Details</th><th class="num">Amount</th><th class="num">Paid</th><th class="num">Balance</th></tr></thead><tbody>${recent}</tbody></table></div>` : '<div class="hint">No activity yet.</div>'}`,
+      extraFoot: `<button type="button" class="ghost" id="full">${I('eye', 15)} Full account</button><button type="button" id="edit">${I('edit', 15)} Edit</button>${isC ? `<button type="button" id="sale">${I('plus', 15)} New sale</button>` : ''}<button type="button" class="primary" id="pay">${I('coins', 15)} ${isC ? 'Receive payment' : 'Make payment'}</button>`,
+      onOpen(form) {
+        form.querySelector('#full').onclick = () => { closeModal(); nav(isC ? 'customer' : 'supplier', { id }); };
+        form.querySelector('#edit').onclick = () => partyForm(isC ? 'customers' : 'suppliers', r);
+        if (isC) form.querySelector('#sale').onclick = () => newSale(id);
+        form.querySelector('#pay').onclick = () => paymentForm(isC ? 'customer' : 'supplier', id);
+      }
+    });
+  }
+  // Every required field gets a visible marker on its label.
+  function markRequired(root) {
+    root.querySelectorAll('input[required], select[required], textarea[required]').forEach(el => {
+      const f = el.closest('.field'); const l = f && f.querySelector('label'); if (l) l.classList.add('req');
+    });
+  }
+
   // ---------- first run ----------
   function firstRun() {
     openModal({
@@ -1193,6 +1327,9 @@
     delPayment: el => { const r = C.byId(D()[el.dataset.coll], el.dataset.id); confirmBox('Delete payment', `Delete this payment of ${M(r.amount)}?`, 'Delete', () => { r.deleted = true; C.stamp(r); commit('Payment deleted'); }); },
     newExpense: () => expenseForm(), editExpense: el => expenseForm(C.byId(D().expenses, el.dataset.id)),
     delExpense: el => { const r = C.byId(D().expenses, el.dataset.id); confirmBox('Delete expense', `Delete ${esc(r.category)} expense of ${M(r.amount)}?`, 'Delete', () => { r.deleted = true; C.stamp(r); commit('Expense deleted'); }); },
+    viewExpense: el => viewExpense(el.dataset.id), viewPersonal: el => viewExpense(el.dataset.id, 'personalExpenses'),
+    viewPayment: el => viewPayment(el.dataset.id, el.dataset.coll),
+    clientModal: el => partyModal('customer', el.dataset.id), supplierModal: el => partyModal('supplier', el.dataset.id),
     salesTab: el => { S.params.tab = el.dataset.tab; render(); },
     clientTab: el => { S.params.tab = el.dataset.tab; render(); },
     collect: el => { const s = C.byId(D().sales, el.dataset.id); paymentForm('customer', s.customerId, C.round2(s.total - s.paid)); },

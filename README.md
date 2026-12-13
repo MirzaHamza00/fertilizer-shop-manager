@@ -8,7 +8,7 @@ It runs on **Windows** and **Mac** laptops, works fully **offline**, and keeps e
 | Area | What you can do |
 |---|---|
 | **Dashboard** | Today's and this month's sales (with change vs before), net profit, udhaar to collect, a 30-day sales chart, sales vs expenses for 6 months, sales by category, how sales were paid, expiry and low-stock alerts, top udhaar clients |
-| **Sales** | Bill with several items and a discount. Search a client or type a new name (the client is created automatically); leave it empty for a walk-in. A clear status shows **Fully paid**, **Partly paid** or **Udhaar**, and each sale in the list carries that status. Printable receipt. Stock is taken from the batch that expires first, and expired stock can't be sold |
+| **Sales** | Bill with several items and a discount. Choose **Walk-in**, **Existing client** (search by name, village or phone) or **New client** (name and type required; warns if the name already exists). A clear status shows **Fully paid**, **Partly paid** or **Udhaar**, and each sale in the list carries that status. Printable receipt. Stock is taken from the batch that expires first, and expired stock can't be sold |
 | **Purchases** | Stock in, with batch no., expiry date and cost. Part-paid purchases go to the supplier's account |
 | **Stock & Products** | Product list, stock by batch, expiry warnings, write off expired or damaged stock |
 | **Clients** | Every client with a type (Farmer, Dealer, Company, Other) and their account: bills, payments, udhaar balance, last payment |
@@ -17,6 +17,10 @@ It runs on **Windows** and **Mac** laptops, works fully **offline**, and keeps e
 | **Reports** | Profit & loss, 12-month chart, best-selling products, sales and expenses by category, for any dates |
 | **Owner's Section** (PIN lock) | Every investment (business, property, partnership): money put in, returns, capital taken out. Personal and household expenses |
 | **Data & Settings** | Move or combine data between laptops, backups, export to Excel, PIN |
+
+## Working with records
+
+Click any row in any table to open that record. From there you can edit it, delete or cancel it, and for clients and suppliers take a payment or open the full account. Sales and purchases can be edited after saving; if stock from a purchase has already been sold, its products and quantities stay locked. Fields marked with a red * are required.
 
 ## Moving data between laptops
 
