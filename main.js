@@ -172,7 +172,12 @@ function createWindow() {
     setTimeout(() => { log('SELFTEST TIMEOUT'); app.exit(2); }, 45000);
     win.webContents.once('did-finish-load', async () => {
       try {
-        const ok = await win.webContents.executeJavaScript('!!(window.ZaraiApp && window.api && document.querySelector("#nav a"))');
+        // Wait up to 15 s for the app to draw its menu and first screen.
+        let ok = false;
+        for (let i = 0; i < 30 && !ok; i++) {
+          ok = await win.webContents.executeJavaScript('!!(window.ZaraiApp && window.api && document.querySelector("#nav a") && document.querySelector("#view .page"))');
+          if (!ok) await new Promise(r => setTimeout(r, 500));
+        }
         log(ok ? 'SELFTEST OK' : 'SELFTEST FAIL: screens did not start');
         app.exit(ok ? 0 : 3);
       } catch (e) { log('SELFTEST FAIL ' + e.message); app.exit(4); }
