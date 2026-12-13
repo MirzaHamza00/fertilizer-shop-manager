@@ -4,9 +4,10 @@
   const C = window.Core;
 
   // ---------- storage bridge (desktop app) with browser fallback for testing ----------
+  let memStore = null; // used when browser storage is unavailable
   const api = window.api || {
-    async load() { return localStorage.getItem('zarai-data'); },
-    async save(json) { localStorage.setItem('zarai-data', json); return { ok: true }; },
+    async load() { try { return localStorage.getItem('zarai-data'); } catch (e) { return memStore; } },
+    async save(json) { try { localStorage.setItem('zarai-data', json); } catch (e) { memStore = json; } return { ok: true }; },
     async exportFile(json, name) { download(name, json, 'application/json'); return { ok: true, path: name }; },
     async saveCsv(name, text) { download(name, text, 'text/csv'); return { ok: true, path: name }; },
     async importFile() {
@@ -23,7 +24,7 @@
     async info() { return { version: 'browser', dataPath: 'Browser storage', platform: 'browser' }; },
     async openBackups() { return { ok: false }; },
     async backupNow() { return { ok: true }; },
-    saveSync(json) { localStorage.setItem('zarai-data', json); return { ok: true }; }
+    saveSync(json) { try { localStorage.setItem('zarai-data', json); } catch (e) { memStore = json; } return { ok: true }; }
   };
   function download(name, text, type) {
     const a = document.createElement('a');
