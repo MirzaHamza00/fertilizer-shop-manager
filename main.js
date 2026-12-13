@@ -5,11 +5,26 @@ const path = require('path');
 const fs = require('fs');
 
 const DATA_FILE_NAME = 'zarai-data.json';
+if (process.env.ZARAI_SELFTEST) app.setPath('userData', path.join(app.getPath('temp'), 'zarai-selftest'));
 const KEEP_DAILY = 30;
 const KEEP_SAFETY = 10;
 
 let win = null;
 let dataDir, dataFile, backupDir;
+
+// Small startup log, so problems on a user's laptop can be diagnosed.
+function log(msg) {
+  const line = new Date().toISOString() + ' ' + msg;
+  console.log(line);
+  try {
+    const dir = app.getPath('userData');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, 'startup.log'), line + '\n');
+  } catch (e) { /* ignore */ }
+}
+log('starting, electron ' + process.versions.electron + ', ' + process.platform + ' ' + process.arch);
+app.on('child-process-gone', (_e, d) => log('child process gone: ' + d.type + ' ' + d.reason + ' ' + (d.exitCode || '')));
+process.on('uncaughtException', err => log('ERROR ' + (err && err.stack || err)));
 
 function initPaths() {
   const base = app.getPath('userData');
@@ -145,6 +160,24 @@ function createWindow() {
       sandbox: true
     }
   });
+  log('window created');
+  win.webContents.on('did-finish-load', () => log('screen loaded'));
+  win.webContents.on('render-process-gone', (_e, d) => log('screen crashed: ' + d.reason));
+  win.webContents.on('console-message', (e, level, message) => {
+    const lv = typeof level === 'number' ? level : e.level;
+    const msg = message || e.message;
+    if (lv === 3 || lv === 'error') log('screen error: ' + msg);
+  });
+  if (process.env.ZARAI_SELFTEST) {
+    setTimeout(() => { log('SELFTEST TIMEOUT'); app.exit(2); }, 45000);
+    win.webContents.once('did-finish-load', async () => {
+      try {
+        const ok = await win.webContents.executeJavaScript('!!(window.ZaraiApp && window.api && document.querySelector("#nav a"))');
+        log(ok ? 'SELFTEST OK' : 'SELFTEST FAIL: screens did not start');
+        app.exit(ok ? 0 : 3);
+      } catch (e) { log('SELFTEST FAIL ' + e.message); app.exit(4); }
+    });
+  }
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   // Never open other web pages inside the app.
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -153,10 +186,13 @@ function createWindow() {
 
 // Only one copy of the app at a time, so two windows never write the same file.
 if (!app.requestSingleInstanceLock()) {
+  log('another copy is already running; this copy will close');
   app.quit();
 } else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  log('waiting for ready');
   app.whenReady().then(() => {
+    log('ready');
     initPaths();
     dailyBackup();
     registerIpc();

@@ -35,6 +35,28 @@ jobs:
           name: zips-${{ matrix.os }}
           path: dist/*.zip
           if-no-files-found: error
+      - name: Check the app really opens
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            APP="dist/mac-arm64/Zarai Shop Manager.app"
+            BIN="$APP/Contents/MacOS/Zarai Shop Manager"
+            codesign --verify --deep --strict "$APP" && echo "signature ok"
+          else
+            BIN="dist/win-unpacked/Zarai Shop Manager.exe"
+          fi
+          ZARAI_SELFTEST=1 ELECTRON_ENABLE_LOGGING=1 "$BIN" > selftest.log 2>&1 &
+          PID=$!
+          for i in $(seq 1 60); do kill -0 $PID 2>/dev/null || break; sleep 1; done
+          kill -9 $PID 2>/dev/null || true
+          cat selftest.log
+          MSG=$(grep -v '^\s*$' selftest.log | tail -25 | sed -e 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          if grep -q "SELFTEST OK" selftest.log; then
+            echo "::notice title=Self-test ${RUNNER_OS}::PASSED%0A$MSG"
+          else
+            echo "::error title=Self-test ${RUNNER_OS}::FAILED%0A$MSG"
+            exit 1
+          fi
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
