@@ -56,13 +56,34 @@
     list.map(o => { const v = typeof o === 'object' ? o.value : o; const l = typeof o === 'object' ? o.label : o; return `<option value="${esc(v)}"${String(v) === String(sel) ? ' selected' : ''}>${esc(l)}</option>`; }).join('');
   const fmtDate = s => { if (!s) return ''; const [y, m, d] = s.split('-'); return `${d}-${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m - 1]}-${y}`; };
   const prodName = id => { const p = C.byId(D().products, id); return p ? p.name : '(deleted product)'; };
-  const custName = id => { if (!id) return 'Walk-in (cash)'; const c = C.byId(D().customers, id); return c ? c.name : '(deleted farmer)'; };
+  const custName = id => { if (!id) return 'Walk-in customer'; const c = C.byId(D().customers, id); return c ? c.name : '(deleted client)'; };
   const supName = id => { if (!id) return 'Cash purchase'; const s = C.byId(D().suppliers, id); return s ? s.name : '(deleted supplier)'; };
   const sortedLive = (arr, key) => C.live(arr).slice().sort((a, b) => String(a[key] || '').localeCompare(String(b[key] || '')));
   const byDateDesc = arr => arr.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
   const shopCol = () => S.shop === 'all';
   const shopTag = r => shopCol() ? `<span class="badge grey">${esc(C.shopName(D(), r.shopId))}</span>` : '';
+  const I = (n, s) => Viz.icon(n, s);
   function stat(label, value, sub, cls) { return `<div class="card stat ${cls || ''}"><div class="label">${esc(label)}</div><div class="value">${value}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`; }
+  // Premium KPI tile: icon, value, delta vs previous period, optional sparkline
+  function kpi({ label, value, icon, tone, delta, deltaLabel, spark, sub }) {
+    let d = '';
+    if (delta !== undefined && delta !== null && isFinite(delta)) {
+      const upGood = delta >= 0;
+      d = `<span class="delta ${upGood ? 'good' : 'bad'}">${I(upGood ? 'up' : 'down', 13)}${Math.abs(Math.round(delta))}%</span><span class="delta-l">${esc(deltaLabel || '')}</span>`;
+    }
+    return `<div class="kpi tone-${tone || 'green'}"><div class="kpi-top"><span class="kpi-ic">${I(icon || 'chart', 18)}</span><span class="kpi-label">${esc(label)}</span></div>
+      <div class="kpi-value">${value}</div><div class="kpi-foot">${d}${sub ? `<span class="delta-l">${sub}</span>` : ''}</div>${spark || ''}</div>`;
+  }
+  const pct = (a, b) => (b > 0 ? (a - b) / b * 100 : null);
+  const initials = n => String(n || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+  const avatar = (n, big) => `<span class="avatar ${big ? 'big' : ''}" style="--h:${[...String(n)].reduce((a, c) => a + c.charCodeAt(0), 0) % 360}">${esc(initials(n))}</span>`;
+  const typePill = t => `<span class="pill type-${esc(String(t || 'Other').toLowerCase())}">${esc(t || 'Other')}</span>`;
+  const STATUS = { paid: ['Paid', 'good', 'check'], partial: ['Partly paid', 'warn', 'clock'], unpaid: ['Udhaar', 'bad', 'alert'] };
+  const statusPill = s => { const [l, c, ic] = STATUS[C.saleStatus(s)]; return `<span class="pill st-${c}">${I(ic, 12)}${l}</span>`; };
+  function panel(title, body, right, cls) {
+    return `<div class="panel ${cls || ''}"><div class="panel-head"><h3>${title}</h3>${right ? `<div class="toolbar">${right}</div>` : ''}</div>${body}</div>`;
+  }
+  const empty = (text, ic) => `<div class="empty">${I(ic || 'box', 28)}<div>${text}</div></div>`;
   function nextNo(coll, prefix) {
     let max = 1000;
     C.live(D()[coll]).filter(r => r.shopId === own()).forEach(r => { const n = parseInt(String(r.invoiceNo || '').replace(/\D/g, ''), 10); if (n > max) max = n; });
@@ -80,10 +101,10 @@
   }
 
   // ---------- modal ----------
-  function openModal({ title, body, submit, onSubmit, onOpen, wide, cancel, extraFoot }) {
+  function openModal({ title, body, submit, onSubmit, onOpen, wide, xl, cancel, extraFoot }) {
     const m = document.getElementById('modal');
-    m.innerHTML = `<div class="modal ${wide ? 'wide' : ''}"><form id="mform" autocomplete="off">
-      <div class="modal-head"><h2>${esc(title)}</h2><button type="button" class="link" data-close>✕</button></div>
+    m.innerHTML = `<div class="modal ${wide ? 'wide' : ''} ${xl ? 'xl' : ''}"><form id="mform" autocomplete="off">
+      <div class="modal-head"><h2>${esc(title)}</h2><button type="button" class="ghost small" data-close>${Viz.icon('x', 16)}</button></div>
       <div class="modal-body">${body}</div>
       <div class="modal-foot"><span class="err" id="merr"></span>${extraFoot || ''}
         <button type="button" data-close>${esc(cancel || (onSubmit ? 'Cancel' : 'Close'))}</button>
@@ -102,6 +123,7 @@
         closeModal();
       } catch (ex) { form.querySelector('#merr').textContent = ex.message; }
     };
+    form.addEventListener('input', () => { const e = form.querySelector('#merr'); if (e) e.textContent = ''; });
     if (onOpen) onOpen(form);
     const first = form.querySelector('input:not([type=hidden]):not([readonly]), select, textarea');
     if (first) first.focus();
@@ -114,73 +136,134 @@
 
   // ---------- layout ----------
   const TITLES = {
-    dashboard: 'Dashboard', sales: 'Sales', purchases: 'Purchases', stock: 'Stock & Products', customers: 'Farmers (Udhaar)',
-    customer: 'Farmer account', suppliers: 'Suppliers', supplier: 'Supplier account', expenses: 'Shop Expenses',
+    dashboard: 'Dashboard', sales: 'Sales', purchases: 'Purchases', stock: 'Stock & Products', customers: 'Clients',
+    customer: 'Client account', suppliers: 'Suppliers', supplier: 'Supplier account', expenses: 'Shop Expenses',
     reports: 'Reports', owner: "Owner's Section", settings: 'Data & Settings'
   };
+  const NAV = [
+    ['dashboard', 'home', 'Dashboard'], ['sales', 'receipt', 'Sales'], ['purchases', 'cart', 'Purchases'],
+    ['stock', 'box', 'Stock & Products'], ['customers', 'users', 'Clients'], ['suppliers', 'truck', 'Suppliers'],
+    ['expenses', 'wallet', 'Shop Expenses'], ['reports', 'chart', 'Reports'], ['-'],
+    ['owner', 'lock', "Owner's Section"], ['settings', 'sliders', 'Data & Settings']
+  ];
   function nav(view, params) { S.view = view; S.params = params || {}; render(); document.getElementById('view').scrollTop = 0; }
 
   function render() {
     const d = D();
+    hideTip();
+    document.getElementById('logo').innerHTML = I('leaf', 20);
     document.getElementById('brandShop').textContent = d.settings.shopName;
     document.getElementById('title').textContent = TITLES[S.view] || '';
+    const now = new Date();
+    document.getElementById('subtitle').textContent = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
     const navKey = S.view === 'customer' ? 'customers' : S.view === 'supplier' ? 'suppliers' : S.view;
-    document.querySelectorAll('#nav a').forEach(a => a.classList.toggle('active', a.dataset.view === navKey));
-    document.getElementById('footInfo').textContent = 'Version ' + (S.info.version || '') ;
+    const udhaarCount = C.live(d.customers).filter(c => C.customerBalance(d, c.id, 'all') > 0.009).length;
+    document.getElementById('nav').innerHTML = NAV.map(n => n[0] === '-' ? '<div class="nav-sep"></div>' :
+      `<a data-view="${n[0]}" class="${n[0] === navKey ? 'active' : ''}">${I(n[1], 18)}<span>${n[2]}</span>${n[0] === 'customers' && udhaarCount ? `<b class="nav-badge">${udhaarCount}</b>` : ''}</a>`).join('');
+    document.getElementById('footInfo').innerHTML = `<div class="foot-card"><div>${I('check', 14)} Saved on this computer</div><div class="hint">Version ${esc(S.info.version || '')}</div></div>`;
 
-    // shop selector
     const top = document.getElementById('topRight');
+    let html = '';
     if (d.shops.length > 1 && S.view !== 'owner' && S.view !== 'settings') {
       const list = [{ value: own(), label: d.settings.shopName + ' (this laptop)' }]
         .concat(d.shops.filter(s => s.id !== own()).map(s => ({ value: s.id, label: s.name })))
         .concat([{ value: 'all', label: 'All shops combined' }]);
-      top.innerHTML = `<label style="margin:0">Showing</label><select id="shopSel" style="width:auto">${opts(list, S.shop)}</select>`;
-      top.querySelector('#shopSel').onchange = e => { S.shop = e.target.value; render(); };
-    } else top.innerHTML = '';
+      html += `<select id="shopSel" class="shop-sel">${opts(list, S.shop)}</select>`;
+    }
+    if (S.view !== 'owner' && S.view !== 'settings') html += `<button class="primary" data-act="newSale" title="Shortcut: N">${I('plus', 16)} New sale</button>`;
+    top.innerHTML = html;
+    const ss = top.querySelector('#shopSel'); if (ss) ss.onchange = e => { S.shop = e.target.value; render(); };
     document.getElementById('banner').innerHTML = !viewingOwn() && S.view !== 'owner' && S.view !== 'settings'
-      ? `<div class="banner">You are viewing <b>${esc(S.shop === 'all' ? 'all shops combined' : C.shopName(d, S.shop))}</b>. Anything new you add is saved to <b>${esc(d.settings.shopName)}</b> (this laptop).</div>` : '';
+      ? `<div class="banner">${I('eye', 16)} Viewing <b>${esc(S.shop === 'all' ? 'all shops combined' : C.shopName(d, S.shop))}</b>. New records are saved to <b>${esc(d.settings.shopName)}</b>.</div>` : '';
 
     const v = document.getElementById('view');
     const fn = VIEWS[S.view] || VIEWS.dashboard;
-    v.innerHTML = fn();
+    v.innerHTML = `<div class="page">${fn()}</div>`;
     if (AFTER[S.view]) AFTER[S.view](v);
   }
+
+  // ---------- chart tooltip ----------
+  function hideTip() { const t = document.getElementById('vizTip'); if (t) t.className = 'viz-tip hidden'; document.querySelectorAll('.viz .guide').forEach(g => g.style.opacity = 0); document.querySelectorAll('.viz .gdot').forEach(g => g.setAttribute('opacity', 0)); }
+  document.addEventListener('mouseover', e => {
+    const el = e.target.closest('[data-tip]');
+    const t = document.getElementById('vizTip');
+    if (!el) { if (!t.classList.contains('hidden')) hideTip(); return; }
+    const [head, ...rest] = el.dataset.tip.split('\n');
+    t.innerHTML = `<b>${esc(head)}</b>${rest.map(r => `<div>${esc(r)}</div>`).join('')}`;
+    t.className = 'viz-tip';
+    const svg = el.closest('svg');
+    if (svg && el.dataset.gx) {
+      const g = svg.querySelector('.guide'), dot = svg.querySelector('.gdot');
+      g.setAttribute('x1', el.dataset.gx); g.setAttribute('x2', el.dataset.gx); g.style.opacity = 1;
+      dot.setAttribute('cx', el.dataset.gx); dot.setAttribute('cy', el.dataset.gy); dot.setAttribute('opacity', 1);
+    }
+  });
+  document.addEventListener('mousemove', e => {
+    const t = document.getElementById('vizTip');
+    if (t.classList.contains('hidden')) return;
+    const w = t.offsetWidth, h = t.offsetHeight;
+    let x = e.clientX + 14, y = e.clientY - h - 12;
+    if (x + w > window.innerWidth - 8) x = e.clientX - w - 14;
+    if (y < 8) y = e.clientY + 16;
+    t.style.left = x + 'px'; t.style.top = y + 'px';
+  });
 
   // ======================================================================
   // DASHBOARD
   // ======================================================================
   function viewDashboard() {
-    const d = D(), db = C.dashboard(d, S.shop);
-    const quick = `<div class="toolbar" style="margin-bottom:16px">
-      <button class="primary" data-act="newSale">+ New sale</button>
-      <button data-act="newPurchase">+ New purchase</button>
-      <button data-act="receivePayment">Receive payment</button>
-      <button data-act="newExpense">+ Expense</button></div>`;
-    const cards = `<div class="cards">
-      ${stat("Today's sales", M(db.today.revenue), db.today.salesCount + ' sale(s)', 'green')}
-      ${stat('Cash received today', M(db.today.cashIn), 'Sales paid + udhaar collected', 'blue')}
-      ${stat('This month net profit', M(db.month.netProfit), 'Sales ' + M(db.month.revenue), db.month.netProfit >= 0 ? 'green' : 'red')}
-      ${stat('Udhaar to collect', M(db.udhaarTotal), db.udhaarCount + ' farmer(s)', 'amber')}
-      ${stat('Payable to suppliers', M(db.payableTotal), '', 'red')}
-      ${stat('Stock value (cost)', M(db.stockValue), '', 'blue')}
+    const d = D(), shop = S.shop, tdy = C.today();
+    const db = C.dashboard(d, shop);
+    const yest = C.report(d, shop, C.addDays(tdy, -1), C.addDays(tdy, -1));
+    const ms = C.monthStart(tdy), lastMs = C.monthKeyAdd(tdy.slice(0, 7), -1) + '-01';
+    const dayOfMonth = +tdy.slice(8, 10);
+    const lastMonthSameDay = lastMs.slice(0, 8) + String(Math.min(dayOfMonth, +C.monthEnd(lastMs.slice(0, 7)).slice(8))).padStart(2, '0');
+    const prev = C.report(d, shop, lastMs, lastMonthSameDay);
+    const daily = C.dailySeries(d, shop, 30, tdy);
+    const last14 = daily.slice(-14).map(x => x.revenue);
+    const months = C.monthlySeries(d, shop, 6, tdy);
+    const cats = C.categorySales(d, shop, ms, tdy);
+    const greeting = (h => h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening')(new Date().getHours());
+    const who = d.settings.ownerName ? ', ' + d.settings.ownerName : '';
+    const mLabel = k => ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+k.slice(5, 7) - 1];
+
+    const kpis = `<div class="kpis">
+      ${kpi({ label: "Today's sales", value: M(db.today.revenue), icon: 'receipt', tone: 'blue', delta: pct(db.today.revenue, yest.revenue), deltaLabel: 'vs yesterday', spark: Viz.spark(last14, Viz.SERIES[0]) })}
+      ${kpi({ label: 'Sales this month', value: M(db.month.revenue), icon: 'trend', tone: 'green', delta: pct(db.month.revenue, prev.revenue), deltaLabel: 'vs same days last month' })}
+      ${kpi({ label: 'Net profit this month', value: M(db.month.netProfit), icon: 'coins', tone: db.month.netProfit >= 0 ? 'green' : 'red', sub: 'After expenses & write-offs' })}
+      ${kpi({ label: 'Udhaar to collect', value: M(db.udhaarTotal), icon: 'users', tone: 'amber', sub: db.udhaarCount + ' client' + (db.udhaarCount === 1 ? '' : 's') })}
     </div>`;
-    const lowRows = db.low.map(s => `<tr><td>${esc(s.product.name)}</td><td class="num">${Q(s.sellable)}</td><td class="num">${Q(s.product.reorderLevel)}</td></tr>`).join('');
-    const expRows = db.expired.concat(db.expiring.filter(x => !db.expired.includes(x))).map(s => {
-      const warn = d.settings.expiryWarnDays;
-      return s.batches.filter(b => C.batchStatus(b, warn) !== 'ok').map(b => {
-        const st = C.batchStatus(b, warn);
-        return `<tr><td>${esc(s.product.name)} ${shopCol() ? `<span class="badge grey">${esc(C.shopName(d, b.shopId))}</span>` : ''}</td><td>${esc(b.batchNo)}</td><td>${fmtDate(b.expiry)}</td><td class="num">${Q(b.qty)}</td><td>${st === 'expired' ? '<span class="badge red">Expired</span>' : '<span class="badge amber">Expiring soon</span>'}</td></tr>`;
-      }).join('');
-    }).join('');
-    const udRows = db.topUdhaar.map(x => `<tr class="click" data-act="openCustomer" data-id="${x.c.id}"><td>${esc(x.c.name)}</td><td>${esc(x.c.village || '')}</td><td class="num pos">${M(x.bal)}</td></tr>`).join('');
-    return quick + cards + `<div class="two-col">
-      <div class="panel"><div class="panel-head"><h3>⚠️ Expired / expiring stock</h3><span class="hint">Warning ${d.settings.expiryWarnDays} days before expiry</span></div>
-        ${expRows ? `<table><thead><tr><th>Product</th><th>Batch</th><th>Expiry</th><th class="num">Qty</th><th></th></tr></thead><tbody>${expRows}</tbody></table>` : '<div class="empty">Nothing expiring soon 👍</div>'}</div>
-      <div class="panel"><div class="panel-head"><h3>📉 Low stock</h3></div>
-        ${lowRows ? `<table><thead><tr><th>Product</th><th class="num">In stock</th><th class="num">Reorder at</th></tr></thead><tbody>${lowRows}</tbody></table>` : '<div class="empty">All products above reorder level</div>'}</div>
-    </div>
-    <div class="panel"><div class="panel-head"><h3>👨‍🌾 Biggest udhaar balances</h3><button class="small" data-act="go" data-view="customers">All farmers</button></div>
-      ${udRows ? `<table><thead><tr><th>Farmer</th><th>Village</th><th class="num">Balance</th></tr></thead><tbody>${udRows}</tbody></table>` : '<div class="empty">No udhaar outstanding</div>'}</div>`;
+
+    const trend = panel('Sales — last 30 days', `<div class="chart">${Viz.area(daily.map(x => ({
+      value: x.revenue, label: x.date.slice(8) + ' ' + mLabel(x.date),
+      tip: fmtDate(x.date) + '\n' + M(x.revenue) + ' · ' + x.count + ' sale' + (x.count === 1 ? '' : 's')
+    })), { fmt: C.moneyShort, label: 'Daily sales, last 30 days' })}</div>`, `<span class="hint">Total ${M(C.sum(daily, x => x.revenue))}</span>`, 'span2');
+
+    const credit = C.round2(db.month.revenue - C.sum(C.live(d.sales).filter(s => C.inShop(s, shop) && C.inRange(s, ms, tdy)), s => s.paid));
+    const mix = panel('This month — how sales were paid', `<div class="panel-body">
+        <div class="hero-num">${M(db.month.revenue)}<span>total sales</span></div>
+        ${Viz.split([{ label: 'Paid at sale', value: C.round2(db.month.revenue - credit), color: Viz.SERIES[0] }, { label: 'Given on udhaar', value: credit, color: Viz.SERIES[1] }], { fmt: M })}
+        <div class="mini-stats"><div><span>Udhaar collected</span><b>${M(db.month.collected)}</b></div><div><span>Cash in</span><b>${M(db.month.cashIn)}</b></div></div>
+      </div>`);
+
+    const monthly = panel('Sales vs expenses — last 6 months', `<div class="chart">${Viz.bars(months.map(m => mLabel(m.month)), [
+      { name: 'Sales', values: months.map(m => m.revenue) }, { name: 'Shop expenses', values: months.map(m => m.expenses) }], { fmt: C.moneyShort, tipFmt: M, label: 'Monthly sales and expenses', width: 560 })}
+      <div class="chart-foot">${months.map(m => `<div><span>${mLabel(m.month)} profit</span><b class="${m.netProfit >= 0 ? 'ok' : 'neg'}">${C.moneyShort(m.netProfit)}</b></div>`).join('')}</div></div>`);
+
+    const catPanel = panel('Sales by category — this month', cats.length ? `<div class="panel-body">${Viz.hbars(cats.map(c => ({ label: c.category, value: c.revenue })), { fmt: C.moneyShort })}</div>` : empty('No sales this month yet', 'tag'));
+
+    const warn = d.settings.expiryWarnDays;
+    const alerts = [];
+    db.expired.forEach(s => s.batches.filter(b => C.batchStatus(b, warn) === 'expired').forEach(b => alerts.push({ cls: 'bad', ic: 'alert', t: s.product.name, sub: `Batch ${b.batchNo || '-'} expired ${fmtDate(b.expiry)} · ${Q(b.qty)} left`, id: s.product.id })));
+    db.expiring.forEach(s => s.batches.filter(b => C.batchStatus(b, warn) === 'expiring').forEach(b => alerts.push({ cls: 'warn', ic: 'clock', t: s.product.name, sub: `Batch ${b.batchNo || '-'} expires ${fmtDate(b.expiry)} · ${Q(b.qty)} left`, id: s.product.id })));
+    db.low.forEach(s => alerts.push({ cls: 'info', ic: 'box', t: s.product.name, sub: `Low stock: ${Q(s.sellable)} ${s.product.unit || ''} left (reorder at ${Q(s.product.reorderLevel)})`, id: s.product.id }));
+    const alertPanel = panel(`Needs attention ${alerts.length ? `<span class="count">${alerts.length}</span>` : ''}`, alerts.length ? `<div class="list">${alerts.slice(0, 8).map(a => `<div class="li click" data-act="openProduct" data-id="${a.id}"><span class="li-ic ${a.cls}">${I(a.ic, 16)}</span><div><b>${esc(a.t)}</b><div class="hint">${esc(a.sub)}</div></div></div>`).join('')}</div>` : empty('All good — no expiry or stock alerts', 'check'));
+
+    const ud = panel('Top udhaar', db.topUdhaar.length ? `<div class="list">${db.topUdhaar.slice(0, 6).map(x => `<div class="li click" data-act="openCustomer" data-id="${x.c.id}">${avatar(x.c.name)}<div><b>${esc(x.c.name)}</b><div class="hint">${esc([x.c.type, x.c.village].filter(Boolean).join(' · '))}</div></div><b class="neg">${M(x.bal)}</b></div>`).join('')}</div>` : empty('No udhaar outstanding', 'check'), `<button class="ghost small" data-act="go" data-view="customers">View all</button>`);
+
+    return `<div class="hello"><div><h2>${greeting}${esc(who)}</h2><p>Here's how ${esc(shop === 'all' ? 'your shops are' : C.shopName(d, shop) + ' is')} doing.</p></div>
+        <div class="toolbar"><button data-act="newPurchase">${I('cart', 16)} New purchase</button><button data-act="receivePayment">${I('coins', 16)} Receive payment</button><button data-act="newExpense">${I('wallet', 16)} Add expense</button></div></div>
+      ${kpis}<div class="grid-3">${trend}${mix}</div><div class="grid-2">${monthly}${catPanel}</div><div class="grid-2">${alertPanel}${ud}</div>`;
   }
 
   // ======================================================================
@@ -200,23 +283,35 @@
   }
 
   function viewSales() {
-    const p = S.params, q = (p.q || '').toLowerCase();
-    const list = byDateDesc(C.live(D().sales).filter(s => C.inShop(s, S.shop) && C.inRange(s, p.from || C.monthStart(), p.to || C.today())))
+    const p = S.params, q = (p.q || '').toLowerCase(), tab = p.tab || 'all';
+    const from = p.from || C.monthStart(), to = p.to || C.today();
+    const inPeriod = C.live(D().sales).filter(s => C.inShop(s, S.shop) && C.inRange(s, from, to));
+    const list = byDateDesc(inPeriod)
+      .filter(s => tab === 'all' || (tab === 'paid' ? C.saleStatus(s) === 'paid' : C.saleStatus(s) !== 'paid'))
       .filter(s => !q || custName(s.customerId).toLowerCase().includes(q) || String(s.invoiceNo).toLowerCase().includes(q));
+    const total = C.sum(inPeriod, s => s.total), paid = C.sum(inPeriod, s => s.paid), due = C.round2(total - paid);
+    const nUdh = inPeriod.filter(s => C.saleStatus(s) !== 'paid').length;
     const rows = list.map(s => {
-      const due = C.round2(s.total - s.paid);
-      return `<tr><td>${fmtDate(s.date)}</td><td>${esc(s.invoiceNo)} ${shopTag(s)}</td><td>${esc(custName(s.customerId))}</td>
-        <td>${(s.items || []).length} item(s)</td><td class="num">${M(s.total)}</td><td class="num">${M(s.paid)}</td>
-        <td class="num ${due > 0 ? 'pos' : ''}">${due > 0 ? M(due) : '-'}</td>
-        <td class="num"><button class="small" data-act="viewSale" data-id="${s.id}">View / print</button>
-        ${s.shopId === own() ? `<button class="small danger" data-act="voidSale" data-id="${s.id}">Cancel</button>` : ''}</td></tr>`;
+      const dueS = C.round2(s.total - s.paid), c = C.byId(D().customers, s.customerId);
+      return `<tr><td class="muted">${fmtDate(s.date)}</td><td><b>${esc(s.invoiceNo)}</b> ${shopTag(s)}</td>
+        <td><div class="who">${s.customerId ? avatar(custName(s.customerId)) : `<span class="avatar walk">${I('users', 14)}</span>`}<div><div>${esc(custName(s.customerId))}</div>${c ? `<div class="hint">${esc(c.type || '')}</div>` : ''}</div></div></td>
+        <td class="num">${M(s.total)}</td><td class="num">${M(s.paid)}</td><td class="num ${dueS > 0 ? 'neg' : 'muted'}">${dueS > 0 ? M(dueS) : '—'}</td><td>${statusPill(s)}</td>
+        <td class="num actions"><button class="ghost small" data-act="viewSale" data-id="${s.id}" title="View / print">${I('eye', 15)}</button>
+        ${dueS > 0 && s.customerId ? `<button class="ghost small" data-act="collect" data-id="${s.id}" title="Collect payment">${I('coins', 15)}</button>` : ''}
+        ${s.shopId === own() ? `<button class="ghost small danger" data-act="voidSale" data-id="${s.id}" title="Cancel sale">${I('trash', 15)}</button>` : ''}</td></tr>`;
     }).join('');
-    return `<div class="panel"><div class="panel-head"><div class="toolbar">${rangeBar('s')}
-        <input id="sq" placeholder="Search farmer or bill no." value="${esc(p.q || '')}" style="width:220px"></div>
-        <button class="primary" data-act="newSale">+ New sale</button></div>
-      ${rows ? `<table><thead><tr><th>Date</th><th>Bill no.</th><th>Farmer</th><th>Items</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Udhaar</th><th></th></tr></thead>
-      <tbody>${rows}</tbody><tfoot><tr><td colspan="4">${list.length} sale(s)</td><td class="num">${M(C.sum(list, s => s.total))}</td><td class="num">${M(C.sum(list, s => s.paid))}</td><td class="num">${M(C.sum(list, s => s.total - s.paid))}</td><td></td></tr></tfoot></table>`
-      : '<div class="empty">No sales in this period.</div>'}</div>`;
+    const tabs = [['all', 'All sales', inPeriod.length], ['paid', 'Paid', inPeriod.length - nUdh], ['udhaar', 'Udhaar', nUdh]]
+      .map(([k, l, n]) => `<button class="seg ${tab === k ? 'on' : ''}" data-act="salesTab" data-tab="${k}">${l}<span>${n}</span></button>`).join('');
+    return `<div class="kpis">
+        ${kpi({ label: 'Sales', value: M(total), icon: 'receipt', tone: 'blue', sub: inPeriod.length + ' bills' })}
+        ${kpi({ label: 'Received', value: M(paid), icon: 'coins', tone: 'green', sub: total ? Math.round(paid / total * 100) + '% of sales' : '' })}
+        ${kpi({ label: 'Given on udhaar', value: M(due), icon: 'clock', tone: 'amber', sub: nUdh + ' bills not fully paid' })}
+      </div>
+      <div class="panel"><div class="panel-head"><div class="segs">${tabs}</div><div class="toolbar">${rangeBar('s')}
+        <div class="search">${I('search', 16)}<input id="sq" placeholder="Client or bill no." value="${esc(p.q || '')}"></div></div></div>
+      ${rows ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Bill</th><th>Client</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Udhaar</th><th>Status</th><th></th></tr></thead>
+      <tbody>${rows}</tbody><tfoot><tr><td colspan="3">${list.length} sale(s)</td><td class="num">${M(C.sum(list, s => s.total))}</td><td class="num">${M(C.sum(list, s => s.paid))}</td><td class="num">${M(C.sum(list, s => s.total - s.paid))}</td><td colspan="2"></td></tr></tfoot></table></div>`
+      : empty('No sales here for this period.', 'receipt')}</div>`;
   }
   function afterSales(v) {
     bindRange(v, 's');
@@ -230,62 +325,122 @@
     if (!products.length) return toast('Add products first (Stock & Products).', true);
     const stock = {};
     C.stockSummary(d, own()).forEach(s => { stock[s.product.id] = s.sellable; });
-    const prodOpts = products.map(p => ({ value: p.id, label: `${p.name} — ${Q(stock[p.id] || 0)} ${p.unit || ''} in stock` }));
-    const custOpts = [{ value: '', label: 'Walk-in (cash)' }].concat(sortedLive(d.customers, 'name').map(c => ({ value: c.id, label: c.name + (c.village ? ' — ' + c.village : '') })));
-    const body = `<div class="grid3">
-        <div class="field"><label>Date</label><input type="date" name="date" value="${C.today()}" required></div>
-        <div class="field"><label>Bill no.</label><input name="invoiceNo" value="${nextNo('sales', 'S-')}"></div>
-        <div class="field"><label>Farmer</label><select name="customerId">${opts(custOpts, prefCustomer || '')}</select></div></div>
-      <table class="lines"><thead><tr><th style="width:46%">Product</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Amount</th><th></th></tr></thead><tbody id="lines"></tbody></table>
-      <button type="button" class="small" id="addLine" style="margin-top:6px">+ Add item</button>
-      <div class="totals">
-        <div class="row"><span>Subtotal</span><b id="sub">Rs 0</b></div>
-        <div class="row"><span>Discount</span><input type="number" step="any" min="0" name="discount" value="0"></div>
-        <div class="row grand"><span>Total</span><span id="tot">Rs 0</span></div>
-        <div class="row"><span>Paid now</span><input type="number" step="any" min="0" name="paid" value="0"></div>
-        <div class="row"><span>Udhaar (on credit)</span><b id="due" class="pos">Rs 0</b></div>
-        <div class="row"><span></span><button type="button" class="small" id="fullPay">Paid in full</button></div>
+    const prodOpts = products.map(p => ({ value: p.id, label: `${p.name}  ·  ${Q(stock[p.id] || 0)} ${p.unit || ''} in stock` }));
+    const clients = sortedLive(d.customers, 'name');
+    const pre = prefCustomer ? C.byId(d.customers, prefCustomer) : null;
+    const body = `<div class="sale">
+      <div class="sale-main">
+        <div class="sale-meta"><div class="field"><label>Date</label><input type="date" name="date" value="${C.today()}" required></div>
+          <div class="field"><label>Bill no.</label><input name="invoiceNo" value="${nextNo('sales', 'S-')}"></div></div>
+        <div class="field client-field"><label>Client</label>
+          <div class="search big">${I('search', 18)}<input id="cl" name="clientName" autocomplete="off" placeholder="Search a client, or type a new name — leave empty for walk-in" value="${esc(pre ? pre.name : '')}"></div>
+          <div class="suggest hidden" id="sug"></div>
+          <div id="clientCard"></div>
+        </div>
+        <div class="items-head"><h4>Items</h4><button type="button" class="ghost small" id="addLine">${I('plus', 14)} Add item</button></div>
+        <table class="lines"><thead><tr><th style="width:48%">Product</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Amount</th><th></th></tr></thead><tbody id="lines"></tbody></table>
+        <div class="field" style="margin-top:12px"><label>Notes</label><input name="notes" placeholder="Optional"></div>
       </div>
-      <div class="field"><label>Notes</label><input name="notes" placeholder="Optional"></div>`;
+      <aside class="sale-side">
+        <div class="sum-row"><span>Subtotal</span><b id="sub">Rs 0</b></div>
+        <div class="sum-row"><span>Discount</span><input type="number" step="any" min="0" name="discount" value="0"></div>
+        <div class="sum-total"><span>Total</span><b id="tot">Rs 0</b></div>
+        <div class="field"><label>Amount received now</label><input type="number" step="any" min="0" name="paid" value="0" class="paid-input"></div>
+        <div class="quick"><button type="button" class="ghost small" id="payFull">Full amount</button><button type="button" class="ghost small" id="payNone">Nothing (udhaar)</button></div>
+        <div id="status" class="sale-status"></div>
+        <div id="after" class="hint"></div>
+      </aside></div>`;
     openModal({
-      title: 'New sale', wide: true, body, submit: 'Save sale',
+      title: 'New sale', wide: true, xl: true, body, submit: 'Save sale', extraFoot: `<button type="button" id="savePrint">${I('printer', 16)} Save & print</button>`,
       onOpen(form) {
         const tb = form.querySelector('#lines');
+        const cl = form.querySelector('#cl'), sug = form.querySelector('#sug'), card = form.querySelector('#clientCard');
         let paidTouched = false;
+        form._client = pre ? pre.id : '';
+        form._newType = 'Farmer';
+        const showClient = () => {
+          const name = cl.value.trim();
+          const exact = clients.find(c => c.name.toLowerCase() === name.toLowerCase());
+          if (exact) form._client = exact.id; else if (form._client && (C.byId(d.customers, form._client) || {}).name !== name) form._client = '';
+          if (!name) {
+            card.innerHTML = `<div class="client-card walk">${I('users', 18)}<div><b>Walk-in customer</b><div class="hint">No account. Must pay in full. Type a name to give udhaar.</div></div></div>`;
+          } else if (form._client) {
+            const c = C.byId(d.customers, form._client), bal = C.customerBalance(d, c.id, 'all');
+            card.innerHTML = `<div class="client-card">${avatar(c.name)}<div><b>${esc(c.name)}</b> ${typePill(c.type)}<div class="hint">${esc([c.village, c.phone].filter(Boolean).join(' · ') || 'Existing client')}</div></div><div class="cc-bal"><span>Current udhaar</span><b class="${bal > 0 ? 'neg' : 'ok'}">${M(bal)}</b></div></div>`;
+          } else {
+            card.innerHTML = `<div class="client-card new">${I('userPlus', 18)}<div style="flex:1"><b>New client: ${esc(name)}</b><div class="hint">Will be saved to Clients with this sale.</div>
+              <div class="grid3" style="margin-top:8px"><select id="ncType">${opts(C.CLIENT_TYPES, form._newType)}</select><input id="ncPhone" placeholder="Phone (optional)" value="${esc(form._ncPhone || '')}"><input id="ncVillage" placeholder="Village / area (optional)" value="${esc(form._ncVillage || '')}"></div></div></div>`;
+            card.querySelector('#ncType').onchange = e => { form._newType = e.target.value; };
+            card.querySelector('#ncPhone').oninput = e => { form._ncPhone = e.target.value; };
+            card.querySelector('#ncVillage').oninput = e => { form._ncVillage = e.target.value; };
+          }
+          recalc();
+        };
+        const showSug = () => {
+          const q = cl.value.trim().toLowerCase();
+          const m = clients.filter(c => !q || (c.name + ' ' + (c.village || '') + ' ' + (c.phone || '')).toLowerCase().includes(q)).slice(0, 6);
+          if (!m.length || (m.length === 1 && m[0].name.toLowerCase() === q)) { sug.classList.add('hidden'); return; }
+          sug.innerHTML = m.map(c => { const b = C.customerBalance(d, c.id, 'all'); return `<div class="sug" data-id="${c.id}">${avatar(c.name)}<div><b>${esc(c.name)}</b><div class="hint">${esc([c.type, c.village].filter(Boolean).join(' · '))}</div></div>${b > 0 ? `<span class="neg">${M(b)}</span>` : ''}</div>`; }).join('');
+          sug.classList.remove('hidden');
+        };
+        cl.oninput = () => { showSug(); showClient(); };
+        cl.onfocus = showSug;
+        cl.onblur = () => setTimeout(() => sug.classList.add('hidden'), 150);
+        sug.onmousedown = e => { const it = e.target.closest('.sug'); if (!it) return; const c = C.byId(d.customers, it.dataset.id); form._client = c.id; cl.value = c.name; sug.classList.add('hidden'); showClient(); };
+
         const addLine = () => {
           const tr = document.createElement('tr');
-          tr.innerHTML = `<td><select data-f="p">${opts(prodOpts, '', 'Choose product…')}</select></td>
-            <td><input data-f="q" type="number" step="any" min="0" style="width:90px;text-align:right"></td>
-            <td><input data-f="r" type="number" step="any" min="0" style="width:110px;text-align:right"></td>
-            <td class="num" data-f="a">-</td><td><button type="button" class="small link" data-rm>✕</button></td>`;
+          tr.innerHTML = `<td><select data-f="p">${opts(prodOpts, '', 'Choose product…')}</select><div class="line-warn" data-f="w"></div></td>
+            <td><input data-f="q" type="number" step="any" min="0" class="num-in"></td>
+            <td><input data-f="r" type="number" step="any" min="0" class="num-in"></td>
+            <td class="num" data-f="a">—</td><td><button type="button" class="ghost small" data-rm>${I('x', 14)}</button></td>`;
           tb.appendChild(tr);
           tr.querySelector('[data-f=p]').onchange = e => { const pr = C.byId(d.products, e.target.value); if (pr) tr.querySelector('[data-f=r]').value = pr.salePrice || ''; recalc(); tr.querySelector('[data-f=q]').focus(); };
           tr.querySelector('[data-rm]').onclick = () => { tr.remove(); recalc(); };
           tr.querySelectorAll('input').forEach(i => i.oninput = recalc);
         };
         const recalc = () => {
-          let sub = 0;
+          let sub = 0; const usedQty = {};
           tb.querySelectorAll('tr').forEach(tr => {
-            const a = C.num(tr.querySelector('[data-f=q]').value) * C.num(tr.querySelector('[data-f=r]').value);
-            tr.querySelector('[data-f=a]').textContent = a ? M(a) : '-'; sub += a;
+            const pid = tr.querySelector('[data-f=p]').value, q = C.num(tr.querySelector('[data-f=q]').value);
+            const a = q * C.num(tr.querySelector('[data-f=r]').value);
+            tr.querySelector('[data-f=a]').textContent = a ? M(a) : '—'; sub += a;
+            usedQty[pid] = (usedQty[pid] || 0) + q;
+            const w = tr.querySelector('[data-f=w]');
+            w.textContent = pid && usedQty[pid] > (stock[pid] || 0) ? 'Only ' + Q(stock[pid] || 0) + ' in stock' : '';
           });
           const tot = Math.max(0, C.round2(sub - C.num(form.discount.value)));
-          if (!paidTouched && !form.customerId.value) form.paid.value = tot;
+          if (!paidTouched) form.paid.value = tot;
+          const paid = C.num(form.paid.value), due = Math.max(0, C.round2(tot - paid));
           form.querySelector('#sub').textContent = M(sub);
           form.querySelector('#tot').textContent = M(tot);
-          form.querySelector('#due').textContent = M(Math.max(0, tot - C.num(form.paid.value)));
+          const named = !!cl.value.trim();
+          const st = form.querySelector('#status');
+          if (!tot) st.innerHTML = '';
+          else if (paid > tot + 0.001) st.innerHTML = `<div class="st bad">${I('alert', 18)}<div><b>Received is more than the total</b><span>Check the amount.</span></div></div>`;
+          else if (due <= 0.009) st.innerHTML = `<div class="st good">${I('check', 18)}<div><b>Fully paid</b><span>This is a complete cash sale.</span></div></div>`;
+          else if (!named) st.innerHTML = `<div class="st bad">${I('alert', 18)}<div><b>Not fully paid — ${M(due)} short</b><span>Walk-in sales must be paid in full. Type the client's name above to put ${M(due)} on udhaar.</span></div></div>`;
+          else if (paid > 0.009) st.innerHTML = `<div class="st warn">${I('clock', 18)}<div><b>Partly paid — ${M(due)} goes to udhaar</b><span>${M(paid)} received now.</span></div></div>`;
+          else st.innerHTML = `<div class="st bad">${I('clock', 18)}<div><b>Not paid — full ${M(due)} goes to udhaar</b><span>Nothing received now.</span></div></div>`;
+          const after = form.querySelector('#after');
+          if (named && due > 0.009) {
+            const base = form._client ? C.customerBalance(d, form._client, 'all') : 0;
+            after.innerHTML = `Client's udhaar after this sale: <b class="neg">${M(base + due)}</b>`;
+          } else after.innerHTML = '';
           form._total = tot;
         };
         form.querySelector('#addLine').onclick = addLine;
-        form.querySelector('#fullPay').onclick = () => { form.paid.value = form._total || 0; paidTouched = true; recalc(); };
+        form.querySelector('#payFull').onclick = () => { paidTouched = true; form.paid.value = form._total || 0; recalc(); };
+        form.querySelector('#payNone').onclick = () => { paidTouched = true; form.paid.value = 0; recalc(); };
         form.discount.oninput = recalc;
         form.paid.oninput = () => { paidTouched = true; recalc(); };
-        form.customerId.onchange = recalc;
+        form.querySelector('#savePrint').onclick = () => { form._print = true; form.requestSubmit(); };
         addLine(); addLine();
         form._lines = () => Array.from(tb.querySelectorAll('tr')).map(tr => ({
           productId: tr.querySelector('[data-f=p]').value, qty: C.num(tr.querySelector('[data-f=q]').value), price: C.num(tr.querySelector('[data-f=r]').value)
         })).filter(l => l.productId || l.qty);
-        recalc();
+        showClient();
+        setTimeout(() => (pre ? tb.querySelector('select') : cl).focus(), 30);
       },
       onSubmit(fd, form) {
         const lines = form._lines();
@@ -302,13 +457,25 @@
         const discount = C.num(fd.discount);
         const total = C.round2(subtotal - discount);
         const paid = C.num(fd.paid);
+        const name = (fd.clientName || '').trim();
         if (total < 0) return 'Discount is more than the bill.';
-        if (paid > total + 0.001) return 'Paid amount is more than the total.';
-        if (!fd.customerId && paid + 0.001 < total) return 'Choose a farmer to give udhaar (credit). Walk-in sales must be paid in full.';
-        const rec = C.stamp({ id: C.uid(), shopId: own(), date: fd.date, invoiceNo: fd.invoiceNo, customerId: fd.customerId, items, discount, total, paid, notes: fd.notes });
+        if (paid > total + 0.001) return 'Amount received is more than the total.';
+        if (!name && paid + 0.001 < total) return "Walk-in sales must be paid in full. Type the client's name to give udhaar.";
+        let customerId = '';
+        if (name) {
+          const ex = form._client ? C.byId(d.customers, form._client) : C.live(d.customers).find(c => c.name.toLowerCase() === name.toLowerCase());
+          if (ex) customerId = ex.id;
+          else {
+            const c = C.stamp({ id: C.uid(), name, type: form._newType || 'Farmer', phone: form._ncPhone || '', village: form._ncVillage || '', notes: '', openingBalance: 0 });
+            d.customers.push(c); customerId = c.id;
+          }
+        }
+        const rec = C.stamp({ id: C.uid(), shopId: own(), date: fd.date, invoiceNo: fd.invoiceNo, customerId, items, discount, total, paid, notes: fd.notes });
         d.sales.push(rec);
-        commit('Sale saved');
-        setTimeout(() => viewSale(rec.id), 50);
+        const st = C.saleStatus(rec);
+        commit(st === 'paid' ? 'Sale saved — fully paid' : 'Sale saved — ' + M(total - paid) + ' added to udhaar');
+        if (form._print) setTimeout(() => printHTML(receiptHTML(rec)), 80);
+        else setTimeout(() => viewSale(rec.id), 50);
       }
     });
   }
@@ -325,7 +492,7 @@
     const bal = s.customerId ? C.customerBalance(d, s.customerId, 'all') : null;
     return `<div class="receipt"><h3>${esc(C.shopName(d, s.shopId))}</h3>
       <div style="text-align:center">Sale receipt</div><div class="line"></div>
-      <div>Bill: ${esc(s.invoiceNo)}<br>Date: ${fmtDate(s.date)}<br>Farmer: ${esc(custName(s.customerId))}</div><div class="line"></div>
+      <div>Bill: ${esc(s.invoiceNo)}<br>Date: ${fmtDate(s.date)}<br>Client: ${esc(custName(s.customerId))}</div><div class="line"></div>
       <table><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr></thead><tbody>${rows}</tbody></table>
       <div class="line"></div>
       <table>${C.num(s.discount) ? `<tr><td>Discount</td><td class="num">${M(s.discount)}</td></tr>` : ''}
@@ -346,7 +513,7 @@
       body: `<div class="two-col"><div>${receiptHTML(s)}</div><div><h4 style="margin-top:0">Batches used</h4>
         <table><thead><tr><th>Product</th><th>Batch</th><th>Expiry</th><th class="num">Qty</th><th class="num">Rate</th></tr></thead><tbody>${batchInfo}</tbody></table>
         ${s.notes ? `<p class="hint">Notes: ${esc(s.notes)}</p>` : ''}</div></div>`,
-      extraFoot: '<button type="button" class="primary" id="printBtn">🖨️ Print receipt</button>',
+      extraFoot: '<button type="button" class="primary" id="printBtn">Print receipt</button>',
       onOpen(form) { form.querySelector('#printBtn').onclick = () => printHTML(receiptHTML(s)); }
     });
   }
@@ -362,10 +529,14 @@
       const due = C.round2(x.total - x.paid);
       return `<tr><td>${fmtDate(x.date)}</td><td>${esc(x.invoiceNo)} ${shopTag(x)}</td><td>${esc(supName(x.supplierId))}</td><td>${(x.items || []).length} item(s)</td>
       <td class="num">${M(x.total)}</td><td class="num">${M(x.paid)}</td><td class="num ${due > 0 ? 'pos' : ''}">${due > 0 ? M(due) : '-'}</td>
-      <td class="num"><button class="small" data-act="viewPurchase" data-id="${x.id}">View</button>
-      ${x.shopId === own() ? `<button class="small danger" data-act="voidPurchase" data-id="${x.id}">Cancel</button>` : ''}</td></tr>`;
+      <td class="num actions"><button class="ghost small" data-act="viewPurchase" data-id="${x.id}" title="View">${I('eye', 15)}</button>
+      ${x.shopId === own() ? `<button class="ghost small danger" data-act="voidPurchase" data-id="${x.id}" title="Cancel purchase">${I('trash', 15)}</button>` : ''}</td></tr>`;
     }).join('');
-    return `<div class="panel"><div class="panel-head"><div class="toolbar">${rangeBar('p')}</div><button class="primary" data-act="newPurchase">+ New purchase</button></div>
+    const owed = C.sum(C.live(D().suppliers), x => Math.max(0, C.supplierBalance(D(), x.id, S.shop)));
+    return `<div class="kpis">${kpi({ label: 'Purchases', value: M(C.sum(list, x => x.total)), icon: 'cart', tone: 'blue', sub: list.length + ' invoices in this period' })}
+      ${kpi({ label: 'Paid to suppliers', value: M(C.sum(list, x => x.paid)), icon: 'coins', tone: 'green', sub: 'At purchase time' })}
+      ${kpi({ label: 'Owed to suppliers now', value: M(owed), icon: 'truck', tone: owed > 0 ? 'amber' : 'green', sub: 'All suppliers' })}</div>
+      <div class="panel"><div class="panel-head"><div class="toolbar">${rangeBar('p')}</div><button class="primary" data-act="newPurchase">${I('plus', 16)} New purchase</button></div>
       ${rows ? `<table><thead><tr><th>Date</th><th>Invoice</th><th>Supplier</th><th>Items</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Still owed</th><th></th></tr></thead><tbody>${rows}</tbody>
       <tfoot><tr><td colspan="4">${list.length} purchase(s)</td><td class="num">${M(C.sum(list, x => x.total))}</td><td class="num">${M(C.sum(list, x => x.paid))}</td><td class="num">${M(C.sum(list, x => x.total - x.paid))}</td><td></td></tr></tfoot></table>`
       : '<div class="empty">No purchases in this period. Stock comes in through purchases.</div>'}</div>`;
@@ -384,7 +555,7 @@
         <div class="field"><label>Supplier</label><select name="supplierId">${opts(supOpts, defSup)}</select></div>
         <div class="field"><label>Supplier invoice no.</label><input name="invoiceNo"></div></div>
         <table class="lines"><thead><tr><th style="width:34%">Product</th><th>Batch no.</th><th>Expiry date</th><th class="num">Qty</th><th class="num">Cost per unit</th><th class="num">Amount</th><th></th></tr></thead><tbody id="lines"></tbody></table>
-        <button type="button" class="small" id="addLine" style="margin-top:6px">+ Add item</button>
+        <button type="button" class="ghost small" id="addLine" style="margin-top:6px">${I('plus', 14)} Add item</button>
         <div class="totals"><div class="row grand"><span>Total</span><span id="tot">Rs 0</span></div>
           <div class="row"><span>Paid now</span><input type="number" step="any" min="0" name="paid" value="0"></div>
           <div class="row"><span>Still owed to supplier</span><b id="due" class="pos">Rs 0</b></div></div>
@@ -397,7 +568,7 @@
             <td><input data-f="b" style="width:100px"></td><td><input data-f="e" type="date"></td>
             <td><input data-f="q" type="number" step="any" min="0" style="width:80px;text-align:right"></td>
             <td><input data-f="c" type="number" step="any" min="0" style="width:100px;text-align:right"></td>
-            <td class="num" data-f="a">-</td><td><button type="button" class="small link" data-rm>✕</button></td>`;
+            <td class="num" data-f="a">-</td><td><button type="button" class="ghost small" data-rm>${Viz.icon('x', 14)}</button></td>`;
           tb.appendChild(tr);
           tr.querySelector('[data-rm]').onclick = () => { tr.remove(); recalc(); };
           tr.querySelectorAll('input').forEach(i => i.oninput = recalc);
@@ -457,15 +628,20 @@
       .filter(s => (!p.cat || s.product.category === p.cat) && (!q || s.product.name.toLowerCase().includes(q)))
       .sort((a, b) => a.product.name.localeCompare(b.product.name));
     const rows = list.map(s => {
-      const badges = [s.expired ? '<span class="badge red">Expired stock</span>' : '', s.expiring ? '<span class="badge amber">Expiring</span>' : '', s.low ? '<span class="badge blue">Low</span>' : ''].join(' ');
+      const badges = [s.expired ? `<span class="pill st-bad">${I('alert', 12)}Expired stock</span>` : '', s.expiring ? `<span class="pill st-warn">${I('clock', 12)}Expiring</span>` : '', s.low ? `<span class="pill" style="background:var(--info-bg);color:var(--info)">${I('box', 12)}Low</span>` : '', !s.qty ? '<span class="pill">Out of stock</span>' : ''].join(' ');
       return `<tr class="click" data-act="openProduct" data-id="${s.product.id}"><td><b>${esc(s.product.name)}</b></td><td>${esc(s.product.category)}</td>
         <td class="num">${Q(s.qty)} ${esc(s.product.unit || '')}</td><td class="num">${Q(s.sellable)}</td><td class="num">${M(s.product.salePrice)}</td>
         <td class="num">${M(s.value)}</td><td>${fmtDate(s.nextExpiry)}</td><td>${badges}</td></tr>`;
     }).join('');
-    return `<div class="panel"><div class="panel-head"><div class="toolbar">
-        <input id="stq" placeholder="Search product" value="${esc(p.q || '')}" style="width:200px">
+    const allSt = C.stockSummary(d, S.shop);
+    const kp = `<div class="kpis">${kpi({ label: 'Stock value (at cost)', value: M(C.sum(allSt, x => x.value)), icon: 'box', tone: 'blue', sub: allSt.filter(x => x.qty > 0).length + ' products in stock' })}
+      ${kpi({ label: 'Low stock', value: String(allSt.filter(x => x.low).length), icon: 'alert', tone: allSt.some(x => x.low) ? 'amber' : 'green', sub: 'At or below reorder level' })}
+      ${kpi({ label: 'Expiring soon', value: String(allSt.filter(x => x.expiring).length), icon: 'clock', tone: allSt.some(x => x.expiring) ? 'amber' : 'green', sub: 'Within ' + d.settings.expiryWarnDays + ' days' })}
+      ${kpi({ label: 'Expired stock', value: String(allSt.filter(x => x.expired).length), icon: 'alert', tone: allSt.some(x => x.expired) ? 'red' : 'green', sub: 'Write it off or return it' })}</div>`;
+    return kp + `<div class="panel"><div class="panel-head"><div class="toolbar">
+        <div class="search">${I('search', 16)}<input id="stq" placeholder="Search product" value="${esc(p.q || '')}"></div>
         <select id="stc">${opts(C.PRODUCT_CATEGORIES, p.cat || '', 'All categories')}</select></div>
-        <div class="toolbar"><button data-act="exportStock">Export to Excel</button><button class="primary" data-act="newProduct">+ Add product</button></div></div>
+        <div class="toolbar"><button class="ghost" data-act="exportStock">${I('download', 16)} Excel</button><button class="primary" data-act="newProduct">${I('plus', 16)} Add product</button></div></div>
       ${rows ? `<table><thead><tr><th>Product</th><th>Category</th><th class="num">In stock</th><th class="num">Sellable</th><th class="num">Sale price</th><th class="num">Value (cost)</th><th>Next expiry</th><th></th></tr></thead><tbody>${rows}</tbody>
       <tfoot><tr><td colspan="5">${list.length} product(s)</td><td class="num">${M(C.sum(list, s => s.value))}</td><td colspan="2"></td></tr></tfoot></table>`
       : '<div class="empty">No products yet. Click “Add product” to start your list.</div>'}</div>
@@ -543,38 +719,49 @@
   // FARMERS (customers) & SUPPLIERS
   // ======================================================================
   function viewCustomers() {
-    const d = D(), q = (S.params.q || '').toLowerCase(), only = S.params.only !== 'all';
-    const list = sortedLive(d.customers, 'name').map(c => ({ c, bal: C.customerBalance(d, c.id, S.shop), last: C.customerLastPayment(d, c.id) }))
-      .filter(x => (!q || (x.c.name + ' ' + (x.c.village || '') + ' ' + (x.c.phone || '')).toLowerCase().includes(q)) && (!only || Math.abs(x.bal) > 0.009 || q));
-    const rows = list.map(x => `<tr class="click" data-act="openCustomer" data-id="${x.c.id}"><td><b>${esc(x.c.name)}</b></td><td>${esc(x.c.village || '')}</td><td>${esc(x.c.phone || '')}</td>
-      <td>${fmtDate(x.last) || '<span class="hint">never</span>'}</td><td class="num ${x.bal > 0 ? 'pos' : 'ok'}">${M(x.bal)}</td></tr>`).join('');
-    return `<div class="panel"><div class="panel-head"><div class="toolbar"><input id="cq" placeholder="Search name, village or phone" value="${esc(S.params.q || '')}" style="width:240px">
-        <select id="conly">${opts([{ value: 'due', label: 'With a balance' }, { value: 'all', label: 'All farmers' }], only ? 'due' : 'all')}</select></div>
-        <div class="toolbar"><button data-act="exportUdhaar">Export to Excel</button><button data-act="receivePayment">Receive payment</button><button class="primary" data-act="newCustomer">+ Add farmer</button></div></div>
-      ${rows ? `<table><thead><tr><th>Farmer</th><th>Village</th><th>Phone</th><th>Last payment</th><th class="num">Udhaar balance</th></tr></thead><tbody>${rows}</tbody>
-      <tfoot><tr><td colspan="4">${list.length} farmer(s)</td><td class="num">${M(C.sum(list, x => x.bal))}</td></tr></tfoot></table>` : '<div class="empty">No farmers here. Add farmers who buy on udhaar.</div>'}</div>`;
+    const d = D(), q = (S.params.q || '').toLowerCase(), tab = S.params.tab || 'all';
+    const all = sortedLive(d.customers, 'name').map(c => ({ c, bal: C.customerBalance(d, c.id, S.shop), last: C.customerLastPayment(d, c.id) }));
+    const list = all.filter(x => (tab === 'all' || (tab === 'udhaar' ? x.bal > 0.009 : x.c.type === tab)) && (!q || (x.c.name + ' ' + (x.c.village || '') + ' ' + (x.c.phone || '')).toLowerCase().includes(q)));
+    const withU = all.filter(x => x.bal > 0.009);
+    const rows = list.map(x => `<tr class="click" data-act="openCustomer" data-id="${x.c.id}"><td><div class="who">${avatar(x.c.name)}<div><b>${esc(x.c.name)}</b><div class="hint">${esc(x.c.phone || '')}</div></div></div></td>
+      <td>${typePill(x.c.type)}</td><td class="muted">${esc(x.c.village || '')}</td>
+      <td class="muted">${fmtDate(x.last) || '—'}</td><td class="num ${x.bal > 0.009 ? 'neg' : 'muted'}">${x.bal > 0.009 ? M(x.bal) : x.bal < -0.009 ? 'Advance ' + M(-x.bal) : 'Settled'}</td></tr>`).join('');
+    const tabs = [['all', 'All', all.length], ['udhaar', 'With udhaar', withU.length]].concat(C.CLIENT_TYPES.map(t => [t, t + 's', all.filter(x => x.c.type === t).length]))
+      .filter(([k, , n]) => k === 'all' || k === 'udhaar' || n > 0)
+      .map(([k, l, n]) => `<button class="seg ${tab === k ? 'on' : ''}" data-act="clientTab" data-tab="${k}">${l}<span>${n}</span></button>`).join('');
+    return `<div class="kpis">
+        ${kpi({ label: 'Clients', value: String(all.length), icon: 'users', tone: 'blue', sub: C.CLIENT_TYPES.map(t => `${all.filter(x => x.c.type === t).length} ${t.toLowerCase()}s`).filter(s => !s.startsWith('0 ')).join(' · ') })}
+        ${kpi({ label: 'Udhaar to collect', value: M(C.sum(withU, x => x.bal)), icon: 'clock', tone: 'amber', sub: withU.length + ' clients owe money' })}
+        ${kpi({ label: 'Collected this month', value: M(C.report(d, S.shop, C.monthStart(), C.today()).collected), icon: 'coins', tone: 'green' })}
+      </div>
+      <div class="panel"><div class="panel-head"><div class="segs">${tabs}</div><div class="toolbar">
+        <div class="search">${I('search', 16)}<input id="cq" placeholder="Name, village or phone" value="${esc(S.params.q || '')}"></div>
+        <button class="ghost" data-act="exportUdhaar">${I('download', 16)} Excel</button><button data-act="receivePayment">${I('coins', 16)} Receive payment</button><button class="primary" data-act="newCustomer">${I('userPlus', 16)} Add client</button></div></div>
+      ${rows ? `<div class="table-wrap"><table><thead><tr><th>Client</th><th>Type</th><th>Village / area</th><th>Last payment</th><th class="num">Udhaar balance</th></tr></thead><tbody>${rows}</tbody>
+      <tfoot><tr><td colspan="4">${list.length} client(s)</td><td class="num">${M(C.sum(list, x => Math.max(0, x.bal)))}</td></tr></tfoot></table></div>` : empty('No clients here yet. Clients are added automatically when you type a new name in a sale.', 'users')}</div>`;
   }
   function afterCustomers(v) {
     const q = v.querySelector('#cq');
     q.oninput = () => { S.params.q = q.value; clearTimeout(q._t); q._t = setTimeout(() => { render(); const n = document.getElementById('cq'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300); };
-    v.querySelector('#conly').onchange = e => { S.params.only = e.target.value; render(); };
   }
   function partyForm(kind, rec) {
     rec = rec || {};
     const isC = kind === 'customers';
     openModal({
-      title: (rec.id ? 'Edit ' : 'Add ') + (isC ? 'farmer' : 'supplier'), submit: 'Save',
+      title: (rec.id ? 'Edit ' : 'Add ') + (isC ? 'client' : 'supplier'), submit: 'Save',
       body: `<div class="field"><label>Name</label><input name="name" value="${esc(rec.name)}" required></div>
-        <div class="grid2"><div class="field"><label>Phone</label><input name="phone" value="${esc(rec.phone)}"></div>
-        ${isC ? `<div class="field"><label>Village / area</label><input name="village" value="${esc(rec.village)}"></div>` : '<div></div>'}</div>
-        <div class="field"><label>${isC ? 'Old udhaar already owed by this farmer (opening balance)' : 'Amount you already owe this supplier (opening balance)'}</label>
-          <input type="number" step="any" name="openingBalance" value="${esc(rec.openingBalance || 0)}"><div class="hint">Use this once, to carry over balances from your Excel or register.</div></div>
+        <div class="grid2">${isC ? `<div class="field"><label>Client type</label><select name="type">${opts(C.CLIENT_TYPES, rec.type || 'Farmer')}</select></div>` : ''}
+        <div class="field"><label>Phone</label><input name="phone" value="${esc(rec.phone)}"></div>
+        ${isC ? `<div class="field"><label>Village / area</label><input name="village" value="${esc(rec.village)}"></div>` : ''}</div>
+        <div class="field"><label>${isC ? 'Old udhaar this client already owes (opening balance)' : 'Amount you already owe this supplier (opening balance)'}</label>
+          <input type="number" step="any" name="openingBalance" value="${esc(rec.openingBalance || 0)}"><div class="hint">Use once, to carry over balances from your Excel or register.</div></div>
         <div class="field"><label>Notes</label><input name="notes" value="${esc(rec.notes)}"></div>`,
       onSubmit(fd) {
         if (!fd.name.trim()) return 'Enter a name.';
+        if (isC && C.live(D().customers).some(x => x.id !== rec.id && x.name.toLowerCase() === fd.name.trim().toLowerCase())) return 'A client with this name already exists.';
         const r = rec.id ? C.byId(D()[kind], rec.id) : { id: C.uid() };
         Object.assign(r, { name: fd.name.trim(), phone: fd.phone, notes: fd.notes, openingBalance: C.num(fd.openingBalance) });
-        if (isC) r.village = fd.village;
+        if (isC) { r.village = fd.village; r.type = fd.type; }
         C.stamp(r);
         if (!rec.id) D()[kind].push(r);
         commit('Saved');
@@ -584,32 +771,41 @@
   function ledgerView(kind) {
     const d = D(), id = S.params.id, isC = kind === 'customer';
     const rec = C.byId(isC ? d.customers : d.suppliers, id);
-    if (!rec) return '<div class="empty">Not found.</div>';
+    if (!rec) return empty('Not found.');
     const rows = isC ? C.customerLedger(d, id, S.shop) : C.supplierLedger(d, id, S.shop);
     const bal = rows.length ? rows[rows.length - 1].balance : 0;
     const payColl = isC ? 'customerPayments' : 'supplierPayments';
-    const tr = rows.map(r => `<tr><td>${fmtDate(r.date)}</td><td>${esc(r.type)} ${r.shopId && shopCol() ? `<span class="badge grey">${esc(C.shopName(d, r.shopId))}</span>` : ''}${r.notes ? `<div class="hint">${esc(r.notes)}</div>` : ''}</td>
-      <td class="num">${(isC ? r.debit : r.credit) ? M(isC ? r.debit : r.credit) : ''}</td><td class="num">${(isC ? r.credit : r.debit) ? M(isC ? r.credit : r.debit) : ''}</td>
-      <td class="num">${M(r.balance)}</td>
-      <td class="num">${r.ref && C.byId(d[payColl], r.ref) && C.byId(d[payColl], r.ref).shopId === own() ? `<button class="small danger" data-act="delPayment" data-coll="${payColl}" data-id="${r.ref}">Delete</button>` : r.ref && isC && C.byId(d.sales, r.ref) ? `<button class="small" data-act="viewSale" data-id="${r.ref}">View</button>` : ''}</td></tr>`).join('');
-    return `<div class="toolbar" style="margin-bottom:14px"><button data-act="go" data-view="${isC ? 'customers' : 'suppliers'}">← Back</button></div>
-      <div class="cards">${stat(isC ? 'Farmer' : 'Supplier', esc(rec.name), esc([rec.village, rec.phone].filter(Boolean).join(' · ')), 'blue')}
-      ${stat(isC ? 'Udhaar balance' : 'You owe', M(bal), bal > 0 ? (isC ? 'To collect' : 'To pay') : 'Settled', bal > 0 ? 'red' : 'green')}</div>
-      <div class="panel"><div class="panel-head"><h3>Account history</h3><div class="toolbar">
-        <button data-act="${isC ? 'editCustomer' : 'editSupplier'}" data-id="${id}">Edit details</button>
-        ${isC ? `<button data-act="newSaleFor" data-id="${id}">+ New sale</button>` : ''}
-        <button class="primary" data-act="${isC ? 'receivePayment' : 'payPayment'}" data-id="${id}">${isC ? 'Receive payment' : 'Make payment'}</button></div></div>
-      ${tr ? `<table><thead><tr><th>Date</th><th>Details</th><th class="num">${isC ? 'Sale amount' : 'Purchase amount'}</th><th class="num">Paid</th><th class="num">Balance</th><th></th></tr></thead><tbody>${tr}</tbody></table>` : '<div class="empty">No entries yet.</div>'}</div>`;
+    const bought = C.sum(rows, r => isC ? r.debit : r.credit), paidT = C.sum(rows, r => isC ? r.credit : r.debit);
+    const last = isC ? C.customerLastPayment(d, id) : '';
+    const tr = rows.slice().reverse().map(r => {
+      const sale = isC && r.ref ? C.byId(d.sales, r.ref) : null;
+      const pay = r.ref ? C.byId(d[payColl], r.ref) : null;
+      return `<tr><td class="muted">${fmtDate(r.date) || '—'}</td><td>${esc(r.type)} ${r.shopId && shopCol() ? `<span class="pill">${esc(C.shopName(d, r.shopId))}</span>` : ''} ${sale ? statusPill(sale) : ''}${r.notes ? `<div class="hint">${esc(r.notes)}</div>` : ''}</td>
+      <td class="num">${(isC ? r.debit : r.credit) ? M(isC ? r.debit : r.credit) : ''}</td><td class="num ok">${(isC ? r.credit : r.debit) ? M(isC ? r.credit : r.debit) : ''}</td>
+      <td class="num"><b>${M(r.balance)}</b></td>
+      <td class="num actions">${pay && pay.shopId === own() ? `<button class="ghost small danger" data-act="delPayment" data-coll="${payColl}" data-id="${r.ref}">${I('trash', 15)}</button>` : sale ? `<button class="ghost small" data-act="viewSale" data-id="${r.ref}">${I('eye', 15)}</button>` : ''}</td></tr>`;
+    }).join('');
+    return `<button class="ghost back" data-act="go" data-view="${isC ? 'customers' : 'suppliers'}">${I('arrowLeft', 16)} ${isC ? 'All clients' : 'All suppliers'}</button>
+      <div class="profile">${avatar(rec.name, true)}<div class="profile-main"><h2>${esc(rec.name)} ${isC ? typePill(rec.type) : ''}</h2><div class="hint">${esc([rec.village, rec.phone, rec.notes].filter(Boolean).join(' · ') || 'No contact details')}</div></div>
+        <div class="toolbar"><button class="ghost" data-act="${isC ? 'editCustomer' : 'editSupplier'}" data-id="${id}">${I('edit', 16)} Edit</button>
+        ${isC ? `<button data-act="newSaleFor" data-id="${id}">${I('plus', 16)} New sale</button>` : ''}
+        <button class="primary" data-act="${isC ? 'receivePayment' : 'payPayment'}" data-id="${id}">${I('coins', 16)} ${isC ? 'Receive payment' : 'Make payment'}</button></div></div>
+      <div class="kpis">
+        ${kpi({ label: isC ? 'Udhaar balance' : 'You owe', value: M(bal), icon: 'clock', tone: bal > 0.009 ? 'red' : 'green', sub: bal > 0.009 ? (isC ? 'To collect' : 'To pay') : 'All settled' })}
+        ${kpi({ label: isC ? 'Total bought' : 'Total purchases', value: M(bought), icon: 'receipt', tone: 'blue' })}
+        ${kpi({ label: 'Total paid', value: M(paidT), icon: 'coins', tone: 'green', sub: last ? 'Last payment ' + fmtDate(last) : '' })}
+      </div>
+      ${panel('Account history', tr ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Details</th><th class="num">${isC ? 'Bill amount' : 'Purchase amount'}</th><th class="num">Paid</th><th class="num">Balance</th><th></th></tr></thead><tbody>${tr}</tbody></table></div>` : empty('No entries yet.', 'clock'))}`;
   }
-  function paymentForm(kind, presetId) {
+  function paymentForm(kind, presetId, presetAmount) {
     const d = D(), isC = kind === 'customer';
     const list = sortedLive(isC ? d.customers : d.suppliers, 'name');
-    if (!list.length) return toast(isC ? 'Add a farmer first.' : 'Add a supplier first.', true);
+    if (!list.length) return toast(isC ? 'Add a client first.' : 'Add a supplier first.', true);
     const label = r => r.name + ' — balance ' + M(isC ? C.customerBalance(d, r.id, 'all') : C.supplierBalance(d, r.id, 'all'));
     openModal({
-      title: isC ? 'Receive payment from farmer' : 'Pay supplier', submit: 'Save payment',
-      body: `<div class="field"><label>${isC ? 'Farmer' : 'Supplier'}</label><select name="pid" required>${opts(list.map(r => ({ value: r.id, label: label(r) })), presetId || '', 'Choose…')}</select></div>
-        <div class="grid3"><div class="field"><label>Amount (Rs)</label><input type="number" step="any" min="0" name="amount" required></div>
+      title: isC ? 'Receive payment from client' : 'Pay supplier', submit: 'Save payment',
+      body: `<div class="field"><label>${isC ? 'Client' : 'Supplier'}</label><select name="pid" required>${opts(list.map(r => ({ value: r.id, label: label(r) })), presetId || '', 'Choose…')}</select></div>
+        <div class="grid3"><div class="field"><label>Amount (Rs)</label><input type="number" step="any" min="0" name="amount" value="${presetAmount || ''}" required></div>
         <div class="field"><label>Date</label><input type="date" name="date" value="${C.today()}"></div>
         <div class="field"><label>Method</label><select name="method">${opts(C.PAY_METHODS)}</select></div></div>
         <div class="field"><label>Notes</label><input name="notes"></div>`,
@@ -628,7 +824,7 @@
     const d = D();
     const list = sortedLive(d.suppliers, 'name').map(s => ({ s, bal: C.supplierBalance(d, s.id, S.shop) }));
     const rows = list.map(x => `<tr class="click" data-act="openSupplier" data-id="${x.s.id}"><td><b>${esc(x.s.name)}</b></td><td>${esc(x.s.phone || '')}</td><td>${esc(x.s.notes || '')}</td><td class="num ${x.bal > 0 ? 'pos' : 'ok'}">${M(x.bal)}</td></tr>`).join('');
-    return `<div class="panel"><div class="panel-head"><h3>Suppliers</h3><div class="toolbar"><button data-act="payPayment">Make payment</button><button class="primary" data-act="newSupplier">+ Add supplier</button></div></div>
+    return `<div class="panel"><div class="panel-head"><h3>Suppliers</h3><div class="toolbar"><button data-act="payPayment">${I('coins', 16)} Make payment</button><button class="primary" data-act="newSupplier">${I('plus', 16)} Add supplier</button></div></div>
       ${rows ? `<table><thead><tr><th>Supplier</th><th>Phone</th><th>Notes</th><th class="num">You owe</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="3">Total</td><td class="num">${M(C.sum(list, x => x.bal))}</td></tr></tfoot></table>` : '<div class="empty">No suppliers yet. Add the company distributor you buy from.</div>'}</div>`;
   }
 
@@ -641,11 +837,14 @@
     const byCat = {};
     list.forEach(e => { byCat[e.category] = (byCat[e.category] || 0) + C.num(e.amount); });
     const rows = list.map(e => `<tr><td>${fmtDate(e.date)}</td><td>${esc(e.category)} ${shopTag(e)}</td><td>${esc(e.notes || '')}</td><td class="num">${M(e.amount)}</td>
-      <td class="num">${e.shopId === own() ? `<button class="small" data-act="editExpense" data-id="${e.id}">Edit</button> <button class="small danger" data-act="delExpense" data-id="${e.id}">Delete</button>` : ''}</td></tr>`).join('');
-    const catRows = Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${M(v)}</td></tr>`).join('');
-    return `<div class="two-col" style="grid-template-columns:2fr 1fr"><div class="panel"><div class="panel-head"><div class="toolbar">${rangeBar('e')}</div><button class="primary" data-act="newExpense">+ Add expense</button></div>
-      ${rows ? `<table><thead><tr><th>Date</th><th>Category</th><th>Notes</th><th class="num">Amount</th><th></th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="3">Total</td><td class="num">${M(C.sum(list, e => e.amount))}</td><td></td></tr></tfoot></table>` : '<div class="empty">No expenses in this period.</div>'}</div>
-      <div class="panel"><div class="panel-head"><h3>By category</h3></div>${catRows ? `<table><tbody>${catRows}</tbody></table>` : '<div class="empty">-</div>'}</div></div>`;
+      <td class="num">${e.shopId === own() ? `<button class="ghost small" data-act="editExpense" data-id="${e.id}" title="Edit">${I('edit', 15)}</button><button class="ghost small danger" data-act="delExpense" data-id="${e.id}" title="Delete">${I('trash', 15)}</button>` : ''}</td></tr>`).join('');
+    const catItems = Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, value: v }));
+    const tot = C.sum(list, e => e.amount);
+    return `<div class="kpis">${kpi({ label: 'Shop expenses', value: M(tot), icon: 'wallet', tone: 'amber', sub: list.length + ' entries in this period' })}
+      ${kpi({ label: 'Biggest cost', value: catItems[0] ? esc(catItems[0].label) : '—', icon: 'tag', tone: 'blue', sub: catItems[0] ? M(catItems[0].value) + ' · ' + Math.round(catItems[0].value / tot * 100) + '%' : '' })}</div>
+      <div class="two-col" style="grid-template-columns:2fr 1fr"><div class="panel"><div class="panel-head"><div class="toolbar">${rangeBar('e')}</div><button class="primary" data-act="newExpense">${I('plus', 16)} Add expense</button></div>
+      ${rows ? `<table><thead><tr><th>Date</th><th>Category</th><th>Notes</th><th class="num">Amount</th><th></th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="3">Total</td><td class="num">${M(C.sum(list, e => e.amount))}</td><td></td></tr></tfoot></table>` : empty('No expenses in this period.', 'wallet')}</div>
+      <div class="panel"><div class="panel-head"><h3>By category</h3></div>${catItems.length ? `<div class="panel-body">${Viz.hbars(catItems, { fmt: C.moneyShort, color: Viz.SERIES[1] })}</div>` : empty('No expenses', 'wallet')}</div></div>`;
   }
   function expenseForm(e, coll, cats) {
     coll = coll || 'expenses'; cats = cats || C.EXPENSE_CATEGORIES; e = e || {};
@@ -675,29 +874,27 @@
     const d = D(), p = S.params;
     const from = p.from || C.monthStart(), to = p.to || C.today();
     const r = C.report(d, S.shop, from, to);
-    const catRows = Object.entries(r.expensesByCategory).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${M(v)}</td></tr>`).join('');
-    const topRows = r.topProducts.slice(0, 15).map(x => `<tr><td>${esc(prodName(x.productId))}</td><td class="num">${Q(x.qty)}</td><td class="num">${M(x.revenue)}</td><td class="num">${M(x.revenue - x.cost)}</td></tr>`).join('');
+    const months = C.monthlySeries(d, S.shop, 12, C.today());
+    const mLabel = k => ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+k.slice(5, 7) - 1];
+    const cats = C.categorySales(d, S.shop, from, to);
     const presets = [['This month', C.monthStart(), C.today()], ['Last 30 days', C.addDays(C.today(), -30), C.today()], ['This year', C.today().slice(0, 4) + '-01-01', C.today()]];
-    return `<div class="toolbar" style="margin-bottom:16px">${rangeBar('r')} ${presets.map(([l, f, t]) => `<button class="small" data-act="preset" data-from="${f}" data-to="${t}">${l}</button>`).join('')}
-        <button class="small" data-act="exportSales">Export sales to Excel</button></div>
-      <div class="cards">
-        ${stat('Sales', M(r.revenue), r.salesCount + ' bill(s)', 'green')}
-        ${stat('Cost of goods sold', M(r.cogs), 'What the sold stock cost you', 'blue')}
-        ${stat('Gross profit', M(r.grossProfit), r.revenue ? Math.round(r.grossProfit / r.revenue * 100) + '% margin' : '', 'green')}
-        ${stat('Shop expenses', M(r.expenseTotal), '', 'amber')}
-        ${stat('Stock written off', M(r.writeOffs), 'Expired / damaged', 'red')}
-        ${stat('Net profit', M(r.netProfit), 'Gross profit − expenses − write-offs', r.netProfit >= 0 ? 'green' : 'red')}
+    const expRows = Object.entries(r.expensesByCategory).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, value: v }));
+    const top = r.topProducts.slice(0, 8).map(x => ({ label: prodName(x.productId), value: x.revenue, sub: 'profit ' + M(x.revenue - x.cost) + ' · qty ' + Q(x.qty) }));
+    const pl = [['Sales', r.revenue, ''], ['Cost of goods sold', -r.cogs, ''], ['Gross profit', r.grossProfit, 'sub'], ['Shop expenses', -r.expenseTotal, ''], ['Stock written off', -r.writeOffs, ''], ['Net profit', r.netProfit, 'total']]
+      .map(([l, v, c]) => `<div class="pl-row ${c}"><span>${l}</span><b class="${c === 'total' ? (v >= 0 ? 'ok' : 'neg') : ''}">${M(v)}</b></div>`).join('');
+    return `<div class="panel"><div class="panel-head"><div class="toolbar">${rangeBar('r')}${presets.map(([l, f, t]) => `<button class="seg-btn ${p.from === f && p.to === t ? 'on' : ''}" data-act="preset" data-from="${f}" data-to="${t}">${l}</button>`).join('')}</div>
+        <button class="ghost" data-act="exportSales">${I('download', 16)} Export sales to Excel</button></div></div>
+      <div class="kpis">
+        ${kpi({ label: 'Sales', value: M(r.revenue), icon: 'receipt', tone: 'blue', sub: r.salesCount + ' bills' })}
+        ${kpi({ label: 'Gross profit', value: M(r.grossProfit), icon: 'trend', tone: 'green', sub: r.revenue ? Math.round(r.grossProfit / r.revenue * 100) + '% margin' : '' })}
+        ${kpi({ label: 'Net profit', value: M(r.netProfit), icon: 'coins', tone: r.netProfit >= 0 ? 'green' : 'red', sub: 'After expenses & write-offs' })}
+        ${kpi({ label: 'Cash in − cash out', value: M(r.netCash), icon: 'wallet', tone: r.netCash >= 0 ? 'blue' : 'red', sub: 'In ' + C.moneyShort(r.cashIn) + ' · Out ' + C.moneyShort(r.cashOut) })}
       </div>
-      <div class="cards">
-        ${stat('Given on udhaar', M(r.creditGiven), 'Unpaid part of sales', 'amber')}
-        ${stat('Udhaar collected', M(r.collected), '', 'green')}
-        ${stat('Purchases', M(r.purchasesTotal), '', 'blue')}
-        ${stat('Cash in − cash out', M(r.netCash), 'In ' + M(r.cashIn) + ' · Out ' + M(r.cashOut), r.netCash >= 0 ? 'green' : 'red')}
-      </div>
-      <div class="two-col"><div class="panel"><div class="panel-head"><h3>Best-selling products</h3></div>
-        ${topRows ? `<table><thead><tr><th>Product</th><th class="num">Qty</th><th class="num">Sales</th><th class="num">Profit</th></tr></thead><tbody>${topRows}</tbody></table>` : '<div class="empty">No sales.</div>'}</div>
-      <div class="panel"><div class="panel-head"><h3>Expenses by category</h3></div>
-        ${catRows ? `<table><tbody>${catRows}</tbody><tfoot><tr><td>Total</td><td class="num">${M(r.expenseTotal)}</td></tr></tfoot></table>` : '<div class="empty">No expenses.</div>'}</div></div>`;
+      <div class="grid-3">${panel('Sales and net profit — last 12 months', `<div class="chart">${Viz.bars(months.map(m => mLabel(m.month)), [{ name: 'Sales', values: months.map(m => m.revenue) }, { name: 'Net profit', values: months.map(m => Math.max(0, m.netProfit)), color: Viz.SERIES[2] }], { fmt: C.moneyShort, tipFmt: M })}</div>`, '', 'span2')}
+        ${panel('Profit & loss', `<div class="panel-body pl">${pl}<div class="pl-note hint">Udhaar given ${M(r.creditGiven)} · collected ${M(r.collected)} · purchases ${M(r.purchasesTotal)}</div></div>`)}</div>
+      <div class="grid-3">${panel('Best-selling products', top.length ? `<div class="panel-body">${Viz.hbars(top, { fmt: C.moneyShort })}</div>` : empty('No sales in this period.', 'tag'))}
+        ${panel('Sales by category', cats.length ? `<div class="panel-body">${Viz.hbars(cats.map(c => ({ label: c.category, value: c.revenue })), { fmt: C.moneyShort, color: Viz.SERIES[2] })}</div>` : empty('No sales in this period.', 'tag'))}
+        ${panel('Expenses by category', expRows.length ? `<div class="panel-body">${Viz.hbars(expRows, { fmt: C.moneyShort, color: Viz.SERIES[1] })}</div>` : empty('No expenses in this period.', 'wallet'))}</div>`;
   }
 
   // ======================================================================
@@ -706,19 +903,19 @@
   function viewOwner() {
     const d = D();
     if (d.settings.pinHash && !S.ownerUnlocked) {
-      return `<div class="lock card"><div class="big">🔒</div><h2>Owner's Section</h2><p class="hint">Investments and personal expenses. Enter your PIN to open.</p>
+      return `<div class="lock card"><div class="big">${I('lock', 40)}</div><h2>Owner's Section</h2><p class="hint">Investments and personal expenses. Enter your PIN to open.</p>
         <form id="pinForm"><input type="password" id="pin" placeholder="PIN" inputmode="numeric" style="text-align:center;font-size:18px;margin-bottom:10px"><button class="primary" style="width:100%">Open</button></form>
         <p class="err" id="pinErr"></p></div>`;
     }
     const tab = S.params.tab || 'overview';
     const tabs = `<div class="tabs">${[['overview', 'Overview'], ['investments', 'Investments'], ['personal', 'Personal expenses']].map(([k, l]) => `<button class="${tab === k ? 'active' : ''}" data-act="ownerTab" data-tab="${k}">${l}</button>`).join('')}
-      <span style="margin-left:auto"></span>${d.settings.pinHash ? '<button data-act="lockOwner">🔒 Lock</button>' : '<span class="hint" style="align-self:center">Tip: set a PIN in Data & Settings to lock this section.</span>'}</div>`;
+      <span style="margin-left:auto"></span>${d.settings.pinHash ? '<button data-act="lockOwner">Lock</button>' : '<span class="hint" style="align-self:center">Tip: set a PIN in Data & Settings to lock this section.</span>'}</div>`;
     const inv = C.investmentSummary(d);
     if (tab === 'investments') {
       const rows = inv.rows.map(x => `<tr class="click" data-act="openInvestment" data-id="${x.inv.id}"><td><b>${esc(x.inv.name)}</b><div class="hint">${esc(x.inv.type)}${x.inv.ownershipPct ? ' · ' + x.inv.ownershipPct + '% share' : ''}</div></td>
         <td>${fmtDate(x.inv.startDate)}</td><td class="num">${M(x.invested)}</td><td class="num">${M(x.returns)}</td><td class="num">${M(x.withdrawn)}</td>
         <td class="num ${x.net >= 0 ? 'ok' : 'pos'}">${M(x.net)}</td><td>${fmtDate(x.lastDate)}</td></tr>`).join('');
-      return tabs + `<div class="panel"><div class="panel-head"><h3>My investments</h3><div class="toolbar"><button data-act="newInvTxn">+ Add entry</button><button class="primary" data-act="newInvestment">+ New investment</button></div></div>
+      return tabs + `<div class="panel"><div class="panel-head"><h3>My investments</h3><div class="toolbar"><button data-act="newInvTxn">${I('plus', 16)} Add entry</button><button class="primary" data-act="newInvestment">${I('plus', 16)} New investment</button></div></div>
         ${rows ? `<table><thead><tr><th>Investment</th><th>Started</th><th class="num">Money put in</th><th class="num">Returns / profit</th><th class="num">Taken out</th><th class="num">Net (back − in)</th><th>Last entry</th></tr></thead><tbody>${rows}</tbody>
         <tfoot><tr><td colspan="2">Total</td><td class="num">${M(inv.invested)}</td><td class="num">${M(inv.returns)}</td><td class="num">${M(inv.withdrawn)}</td><td class="num">${M(inv.net)}</td><td></td></tr></tfoot></table>` : '<div class="empty">Add each business, property or partnership you have money in.</div>'}</div>
         <p class="hint">“Returns” = profit, rent or dividends received. “Taken out” = capital you withdrew. Net shows how much has come back compared with what you put in.</p>`;
@@ -728,23 +925,22 @@
       const list = byDateDesc(C.live(d.personalExpenses).filter(e => C.inRange(e, p.from || C.monthStart(), p.to || C.today())));
       const ps = C.personalSummary(d, p.from || C.monthStart(), p.to || C.today());
       const rows = list.map(e => `<tr><td>${fmtDate(e.date)}</td><td>${esc(e.category)}</td><td>${esc(e.notes || '')}</td><td class="num">${M(e.amount)}</td>
-        <td class="num"><button class="small" data-act="editPersonal" data-id="${e.id}">Edit</button> <button class="small danger" data-act="delPersonal" data-id="${e.id}">Delete</button></td></tr>`).join('');
+        <td class="num"><button class="ghost small" data-act="editPersonal" data-id="${e.id}" title="Edit">${I('edit', 15)}</button><button class="ghost small danger" data-act="delPersonal" data-id="${e.id}" title="Delete">${I('trash', 15)}</button></td></tr>`).join('');
       const cat = Object.entries(ps.byCategory).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${M(v)}</td></tr>`).join('');
-      return tabs + `<div class="two-col" style="grid-template-columns:2fr 1fr"><div class="panel"><div class="panel-head"><div class="toolbar">${rangeBar('o')}</div><button class="primary" data-act="newPersonal">+ Add expense</button></div>
+      return tabs + `<div class="two-col" style="grid-template-columns:2fr 1fr"><div class="panel"><div class="panel-head"><div class="toolbar">${rangeBar('o')}</div><button class="primary" data-act="newPersonal">${I('plus', 16)} Add expense</button></div>
         ${rows ? `<table><thead><tr><th>Date</th><th>Category</th><th>Notes</th><th class="num">Amount</th><th></th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="3">Total</td><td class="num">${M(ps.total)}</td><td></td></tr></tfoot></table>` : '<div class="empty">No personal expenses in this period.</div>'}</div>
         <div class="panel"><div class="panel-head"><h3>By category</h3></div>${cat ? `<table><tbody>${cat}</tbody></table>` : '<div class="empty">-</div>'}</div></div>`;
     }
     const m = C.report(d, 'all', C.monthStart(), C.today());
     const ps = C.personalSummary(d, C.monthStart(), C.today());
-    return tabs + `<div class="cards">
-        ${stat('Total money invested', M(inv.invested), inv.rows.length + ' investment(s)', 'blue')}
-        ${stat('Total returns received', M(inv.returns), 'Withdrawn ' + M(inv.withdrawn), 'green')}
-        ${stat('Net position', M(inv.net), 'Money back − money in', inv.net >= 0 ? 'green' : 'amber')}
-      </div><div class="cards">
-        ${stat('Shop net profit this month', M(m.netProfit), d.shops.length > 1 ? 'All shops on this laptop' : '', m.netProfit >= 0 ? 'green' : 'red')}
-        ${stat('Personal expenses this month', M(ps.total), ps.count + ' entr' + (ps.count === 1 ? 'y' : 'ies'), 'amber')}
-        ${stat('Shop profit − personal spend', M(m.netProfit - ps.total), 'This month', (m.netProfit - ps.total) >= 0 ? 'green' : 'red')}
+    return tabs + `<div class="kpis">
+        ${kpi({ label: 'Total money invested', value: M(inv.invested), icon: 'coins', tone: 'blue', sub: inv.rows.length + ' investment(s)' })}
+        ${kpi({ label: 'Returns received', value: M(inv.returns), icon: 'trend', tone: 'green', sub: 'Capital withdrawn ' + M(inv.withdrawn) })}
+        ${kpi({ label: 'Shop net profit this month', value: M(m.netProfit), icon: 'receipt', tone: m.netProfit >= 0 ? 'green' : 'red', sub: d.shops.length > 1 ? 'All shops on this laptop' : '' })}
+        ${kpi({ label: 'Personal spend this month', value: M(ps.total), icon: 'wallet', tone: 'amber', sub: 'Shop profit − spend: ' + M(m.netProfit - ps.total) })}
       </div>
+      <div class="grid-2">${panel('Where your money is', inv.rows.length ? `<div class="panel-body">${Viz.hbars(inv.rows.map(r => ({ label: r.inv.name, value: r.invested, sub: 'returns ' + M(r.returns) })), { fmt: C.moneyShort })}</div>` : empty('No investments yet', 'coins'), `<button class="ghost small" data-act="ownerTab" data-tab="investments">Manage</button>`)}
+        ${panel('Returns received by investment', inv.rows.some(r => r.returns > 0) ? `<div class="panel-body">${Viz.hbars(inv.rows.filter(r => r.returns > 0).map(r => ({ label: r.inv.name, value: r.returns })), { fmt: C.moneyShort, color: Viz.SERIES[2] })}</div>` : empty('No returns recorded yet', 'trend'))}</div>
       <p class="hint">This section stays on this laptop. When you export data to another laptop, it is left out unless you tick “Include Owner's Section”.</p>`;
   }
   function afterOwner(v) {
@@ -808,7 +1004,7 @@
       title: inv.name, wide: true,
       body: `<p class="hint">${esc(inv.type)} · started ${fmtDate(inv.startDate)} · my share ${esc(inv.ownershipPct)}%${inv.notes ? ' · ' + esc(inv.notes) : ''}</p>
         ${rows ? `<table><thead><tr><th>Date</th><th>Entry</th><th>Notes</th><th class="num">Amount</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No entries.</div>'}`,
-      extraFoot: '<button type="button" class="danger" id="delInv">Delete investment</button><button type="button" id="editInv">Edit</button><button type="button" class="primary" id="addTx">+ Add entry</button>',
+      extraFoot: `<button type="button" class="danger" id="delInv">${I('trash', 15)} Delete</button><button type="button" id="editInv">${I('edit', 15)} Edit</button><button type="button" class="primary" id="addTx">${I('plus', 15)} Add entry</button>`,
       onOpen(form) {
         form.querySelector('#editInv').onclick = () => investmentForm(inv);
         form.querySelector('#addTx').onclick = () => invTxnForm(id);
@@ -826,7 +1022,7 @@
   // ======================================================================
   function viewSettings() {
     const d = D(), s = d.settings;
-    const counts = `${C.live(d.products).length} products · ${C.live(d.customers).length} farmers · ${C.live(d.sales).length} sales · ${C.live(d.purchases).length} purchases`;
+    const counts = `${C.live(d.products).length} products · ${C.live(d.customers).length} clients · ${C.live(d.sales).length} sales · ${C.live(d.purchases).length} purchases`;
     const shops = d.shops.map(x => `<tr><td>${esc(x.name)}</td><td>${x.id === s.shopId ? '<span class="badge green">This laptop</span>' : '<span class="badge grey">Imported</span>'}</td>
       <td class="num">${C.live(d.sales).filter(r => r.shopId === x.id).length}</td></tr>`).join('');
     return `<div class="two-col">
@@ -840,7 +1036,7 @@
         <button data-act="setPin">${s.pinHash ? 'Change PIN' : 'Set PIN'}</button> ${s.pinHash ? '<button class="danger" data-act="removePin">Remove PIN</button>' : ''}
         <p class="hint" style="margin-top:12px">The PIN keeps casual users out. It does not encrypt the data file.</p></div></div></div>
 
-      <div class="panel"><div class="panel-head"><h3>🔁 Move or combine data between laptops</h3></div><div class="panel-body">
+      <div class="panel"><div class="panel-head"><h3>Move or combine data between laptops</h3></div><div class="panel-body">
         <div class="two-col"><div>
           <h4 style="margin-top:0">1. Export from this laptop</h4>
           <p class="hint">Saves one data file. Send it by USB, email or WhatsApp to the other laptop.</p>
@@ -855,13 +1051,13 @@
       </div></div>
 
       <div class="two-col">
-      <div class="panel"><div class="panel-head"><h3>💾 Backups</h3></div><div class="panel-body">
+      <div class="panel"><div class="panel-head"><h3>Backups</h3></div><div class="panel-body">
         <p class="hint">The app saves automatically after every change and keeps a daily backup copy for the last 30 days.</p>
         <p class="hint">Also export a data file to a USB drive or Google Drive once a week, so your records are safe if this laptop is lost or broken.</p>
         <div class="toolbar"><button data-act="openBackups">Open backups folder</button></div>
         <p class="hint" style="margin-top:10px">Data file: <code>${esc(S.info.dataPath || '')}</code></p></div></div>
-      <div class="panel"><div class="panel-head"><h3>📤 Export to Excel</h3></div><div class="panel-body"><div class="toolbar">
-        <button data-act="exportStock">Stock</button><button data-act="exportUdhaar">Farmers' udhaar</button><button data-act="exportSales">Sales (this month)</button><button data-act="exportExpenses">Expenses (all)</button></div>
+      <div class="panel"><div class="panel-head"><h3>Export to Excel</h3></div><div class="panel-body"><div class="toolbar">
+        <button data-act="exportStock">Stock</button><button data-act="exportUdhaar">Clients' udhaar</button><button data-act="exportSales">Sales (this month)</button><button data-act="exportExpenses">Expenses (all)</button></div>
         <p class="hint" style="margin-top:10px">Files are saved as .csv, which opens in Excel.</p></div></div></div>
 
       <div class="panel"><div class="panel-head"><h3>About</h3></div><div class="panel-body"><p class="hint">${counts}</p>
@@ -935,13 +1131,13 @@
         { label: 'In stock', get: r => r.qty }, { label: 'Sellable', get: r => r.sellable }, { label: 'Sale price', get: r => r.product.salePrice },
         { label: 'Value at cost', get: r => r.value }, { label: 'Next expiry', get: r => r.nextExpiry }];
     } else if (kind === 'udhaar') {
-      rows = sortedLive(d.customers, 'name').map(c => ({ c, bal: C.customerBalance(d, c.id, S.shop), last: C.customerLastPayment(d, c.id) })); name = 'farmers-udhaar';
-      cols = [{ label: 'Farmer', get: r => r.c.name }, { label: 'Village', get: r => r.c.village }, { label: 'Phone', get: r => r.c.phone }, { label: 'Last payment', get: r => r.last }, { label: 'Balance', get: r => r.bal }];
+      rows = sortedLive(d.customers, 'name').map(c => ({ c, bal: C.customerBalance(d, c.id, S.shop), last: C.customerLastPayment(d, c.id) })); name = 'clients-udhaar';
+      cols = [{ label: 'Client', get: r => r.c.name }, { label: 'Type', get: r => r.c.type }, { label: 'Village', get: r => r.c.village }, { label: 'Phone', get: r => r.c.phone }, { label: 'Last payment', get: r => r.last }, { label: 'Balance', get: r => r.bal }];
     } else if (kind === 'sales') {
       const from = S.params.from || C.monthStart(), to = S.params.to || C.today();
       rows = []; name = `sales-${from}-to-${to}`;
       C.live(d.sales).filter(s => C.inShop(s, S.shop) && C.inRange(s, from, to)).forEach(s => (s.items || []).forEach(it => rows.push({ s, it })));
-      cols = [{ label: 'Date', get: r => r.s.date }, { label: 'Bill', get: r => r.s.invoiceNo }, { label: 'Shop', get: r => C.shopName(d, r.s.shopId) }, { label: 'Farmer', get: r => custName(r.s.customerId) },
+      cols = [{ label: 'Date', get: r => r.s.date }, { label: 'Bill', get: r => r.s.invoiceNo }, { label: 'Shop', get: r => C.shopName(d, r.s.shopId) }, { label: 'Client', get: r => custName(r.s.customerId) },
         { label: 'Product', get: r => prodName(r.it.productId) }, { label: 'Qty', get: r => r.it.qty }, { label: 'Rate', get: r => r.it.unitPrice },
         { label: 'Amount', get: r => C.round2(r.it.qty * r.it.unitPrice) }, { label: 'Cost', get: r => C.round2(r.it.qty * r.it.unitCost) }];
     } else {
@@ -955,7 +1151,7 @@
   // ---------- first run ----------
   function firstRun() {
     openModal({
-      title: 'Welcome to Zarai Shop Manager 🌱', submit: 'Start',
+      title: 'Welcome to Zarai Shop Manager', submit: 'Start',
       body: `<p>Let's set up this laptop. You can change these later in Data & Settings.</p>
         <div class="field"><label>Shop name</label><input name="shopName" placeholder="e.g. Target Zarai Markaz — Chak 12" required></div>
         <div class="field"><label>Owner name</label><input name="ownerName"></div>
@@ -979,7 +1175,7 @@
   const ACT = {
     go: el => nav(el.dataset.view),
     newSale: () => newSale(), newSaleFor: el => newSale(el.dataset.id), viewSale: el => viewSale(el.dataset.id),
-    voidSale: el => { const s = C.byId(D().sales, el.dataset.id); confirmBox('Cancel sale', `Cancel sale <b>${esc(s.invoiceNo)}</b> of ${M(s.total)}? The stock goes back and the farmer's udhaar is reversed.`, 'Cancel sale', () => { s.deleted = true; C.stamp(s); commit('Sale cancelled'); }); },
+    voidSale: el => { const s = C.byId(D().sales, el.dataset.id); confirmBox('Cancel sale', `Cancel sale <b>${esc(s.invoiceNo)}</b> of ${M(s.total)}? The stock goes back and the client's udhaar is reversed.`, 'Cancel sale', () => { s.deleted = true; C.stamp(s); commit('Sale cancelled'); }); },
     newPurchase: () => newPurchase(), viewPurchase: el => viewPurchase(el.dataset.id),
     voidPurchase: el => {
       const p = C.byId(D().purchases, el.dataset.id);
@@ -996,6 +1192,9 @@
     delPayment: el => { const r = C.byId(D()[el.dataset.coll], el.dataset.id); confirmBox('Delete payment', `Delete this payment of ${M(r.amount)}?`, 'Delete', () => { r.deleted = true; C.stamp(r); commit('Payment deleted'); }); },
     newExpense: () => expenseForm(), editExpense: el => expenseForm(C.byId(D().expenses, el.dataset.id)),
     delExpense: el => { const r = C.byId(D().expenses, el.dataset.id); confirmBox('Delete expense', `Delete ${esc(r.category)} expense of ${M(r.amount)}?`, 'Delete', () => { r.deleted = true; C.stamp(r); commit('Expense deleted'); }); },
+    salesTab: el => { S.params.tab = el.dataset.tab; render(); },
+    clientTab: el => { S.params.tab = el.dataset.tab; render(); },
+    collect: el => { const s = C.byId(D().sales, el.dataset.id); paymentForm('customer', s.customerId, C.round2(s.total - s.paid)); },
     preset: el => { S.params.from = el.dataset.from; S.params.to = el.dataset.to; render(); },
     ownerTab: el => { S.params = { tab: el.dataset.tab }; render(); }, lockOwner: () => { S.ownerUnlocked = false; render(); },
     newInvestment: () => investmentForm(), openInvestment: el => openInvestment(el.dataset.id), newInvTxn: () => invTxnForm(),
@@ -1020,6 +1219,9 @@
     if (n) { nav(n.dataset.view); return; }
     const el = e.target.closest('[data-act]');
     if (el && ACT[el.dataset.act]) { e.preventDefault(); ACT[el.dataset.act](el); }
+  });
+  document.addEventListener('keydown', e => {
+    if ((e.key === 'n' || e.key === 'N') && !e.metaKey && !e.ctrlKey && document.getElementById('modal').classList.contains('hidden') && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && S.view !== 'owner') { e.preventDefault(); newSale(); }
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.getElementById('modal').classList.contains('hidden')) closeModal(); });
 

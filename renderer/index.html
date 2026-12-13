@@ -10,30 +10,21 @@
 <body>
   <aside class="sidebar">
     <div class="brand">
-      <div class="logo">🌱</div>
-      <div>
+      <div class="logo" id="logo"></div>
+      <div class="brand-text">
         <div class="brand-name" id="brandShop">Zarai Shop</div>
         <div class="brand-sub">Shop Manager</div>
       </div>
     </div>
-    <nav id="nav">
-      <a data-view="dashboard"><span>🏠</span>Dashboard</a>
-      <a data-view="sales"><span>🧾</span>Sales</a>
-      <a data-view="purchases"><span>📦</span>Purchases</a>
-      <a data-view="stock"><span>🗃️</span>Stock & Products</a>
-      <a data-view="customers"><span>👨‍🌾</span>Farmers (Udhaar)</a>
-      <a data-view="suppliers"><span>🚚</span>Suppliers</a>
-      <a data-view="expenses"><span>💸</span>Shop Expenses</a>
-      <a data-view="reports"><span>📊</span>Reports</a>
-      <div class="nav-sep"></div>
-      <a data-view="owner"><span>🔒</span>Owner's Section</a>
-      <a data-view="settings"><span>⚙️</span>Data & Settings</a>
-    </nav>
+    <nav id="nav"></nav>
     <div class="sidebar-foot" id="footInfo"></div>
   </aside>
   <main>
     <header class="topbar">
-      <h1 id="title">Dashboard</h1>
+      <div>
+        <h1 id="title">Dashboard</h1>
+        <div class="subtitle" id="subtitle"></div>
+      </div>
       <div class="top-right" id="topRight"></div>
     </header>
     <div id="banner"></div>
@@ -41,9 +32,11 @@
   </main>
   <div id="modal" class="modal-wrap hidden"></div>
   <div id="toast" class="toast hidden"></div>
+  <div id="vizTip" class="viz-tip hidden"></div>
   <div id="printArea" class="print-area"></div>
 
   <script src="core.js"></script>
+  <script src="charts.js"></script>
   <script src="demo.js"></script>
   <script src="app.js"></script>
 </body>

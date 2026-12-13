@@ -26,19 +26,26 @@
     const farmers = [
       ['Muhammad Aslam', 'Chak 12'], ['Ghulam Rasool', 'Chak 7'], ['Rana Imran', 'Basti Noor'],
       ['Haji Bashir', 'Chak 12'], ['Allah Ditta', 'Mauza Khan']
-    ].map(([name, village]) => mk('customers', { name, phone: '', village, notes: '', openingBalance: 0 }));
+    ].map(([name, village]) => mk('customers', { name, type: 'Farmer', phone: '', village, notes: '', openingBalance: 0 }));
+    farmers.push(mk('customers', { name: 'Al-Noor Traders', type: 'Dealer', phone: '0301-1111111', village: 'City', notes: '', openingBalance: 0 }));
 
-    // Two purchases
-    const p1Items = [
-      [0, 'B-2311', day(300), 40, 700], [1, 'E-118', day(400), 30, 950], [2, 'G-77', day(45), 20, 1050],
-      [3, 'M-501', day(500), 40, 560], [4, 'Z-09', day(700), 15, 2100], [5, 'BR-3', day(-5), 6, 450],
-      [6, 'RS-26', day(200), 10, 4300]
-    ].map(([pi, batchNo, expiry, qty, unitCost]) => ({ id: C.uid(), productId: P[pi].id, batchNo, expiry, qty, unitCost }));
-    const total1 = C.sum(p1Items, i => i.qty * i.unitCost);
-    mk('purchases', { shopId: shop, date: day(-25), supplierId: sup.id, invoiceNo: 'INV-1001', items: p1Items, total: total1, paid: 150000, notes: '' });
+    // Six months of stock purchases and sales, so the charts have history
+    const rnd = (() => { let x = 7; return () => (x = (x * 9301 + 49297) % 233280) / 233280; })();
+    const plan = [ // product index, batch prefix, qty per restock, cost, days to expiry
+      [0, 'B', 160, 700, 300], [1, 'E', 120, 950, 400], [2, 'G', 70, 1050, 45], [3, 'M', 160, 560, 500],
+      [4, 'Z', 60, 2100, 700], [5, 'BR', 200, 450, -5], [6, 'RS', 50, 4300, 200]];
+    let inv = 1000;
+    const restock = (n, which) => {
+      const items = which.map(k => { const [pi, pre, qty, cost, exp] = plan[k];
+        return { id: C.uid(), productId: P[pi].id, batchNo: pre + '-' + (inv + k), expiry: k === 5 ? day(-5) : day(n + exp), qty, unitCost: cost }; });
+      const total = C.sum(items, i => i.qty * i.unitCost);
+      mk('purchases', { shopId: shop, date: day(n), supplierId: sup.id, invoiceNo: 'INV-' + (inv++), items, total, paid: Math.round(total * 0.85), notes: '' });
+    };
+    restock(-175, [0, 1, 3, 4, 6]); restock(-120, [0, 1, 2, 3, 6]); restock(-70, [0, 1, 3, 4, 6]);
+    restock(-30, [0, 1, 2, 3, 4, 5, 6]);
+    restock(-25, [2]);
 
-    // Sales
-    const sell = (n, ci, lines, paidAll) => {
+    const sell = (n, ci, lines, paidShare) => {
       const date = day(n);
       const items = [];
       for (const [pi, qty] of lines) {
@@ -46,22 +53,29 @@
         if (!a.ok) continue;
         a.parts.forEach(pt => items.push({ productId: P[pi].id, batchId: pt.batchId, qty: pt.qty, unitPrice: P[pi].salePrice, unitCost: pt.unitCost }));
       }
+      if (!items.length) return;
       const total = C.sum(items, i => i.qty * i.unitPrice);
-      mk('sales', { shopId: shop, date, invoiceNo: 'S-' + (d.sales.length + 1001), customerId: ci === null ? '' : farmers[ci].id, items, discount: 0, total, paid: paidAll ? total : Math.round(total * 0.3), notes: '' });
+      const paid = ci === null ? total : Math.round(total * paidShare);
+      mk('sales', { shopId: shop, date, invoiceNo: 'S-' + (d.sales.length + 1001), customerId: ci === null ? '' : farmers[ci].id, items, discount: 0, total, paid, notes: '' });
     };
-    sell(-20, 0, [[0, 6], [3, 4]], false);
-    sell(-15, 1, [[4, 3], [6, 2]], false);
-    sell(-10, null, [[1, 2]], true);
-    sell(-6, 2, [[2, 6], [5, 0]], false);
-    sell(-3, 3, [[0, 10], [1, 5]], false);
-    sell(-1, null, [[3, 6]], true);
-    sell(0, 4, [[6, 3], [4, 2]], false);
-    sell(0, null, [[0, 2]], true);
+    for (let n = -170; n <= 0; n += 1) {
+      const perDay = rnd() < 0.15 ? 0 : 1 + Math.floor(rnd() * 3);
+      for (let k = 0; k < perDay; k++) {
+      const pi = Math.floor(rnd() * 7), q = 2 + Math.floor(rnd() * 6);
+      const who = rnd() < 0.45 ? null : Math.floor(rnd() * farmers.length);
+      const share = [1, 1, 1, 0.5, 0.3, 0][Math.floor(rnd() * 6)];
+      sell(n, who, [[pi, q]].concat(rnd() < 0.5 ? [[(pi + 3) % 7, 1 + Math.floor(rnd() * 3)]] : []), share);
+      }
+    }
+    sell(0, 4, [[6, 1], [4, 1]], 0.3);
+    sell(0, null, [[0, 2]], 1);
 
     mk('customerPayments', { shopId: shop, date: day(-4), customerId: farmers[0].id, amount: 3000, method: 'Cash', notes: '' });
     mk('supplierPayments', { shopId: shop, date: day(-8), supplierId: sup.id, amount: 20000, method: 'Bank', notes: '' });
-    [['Rent', 15000, -24], ['Salaries', 20000, -2], ['Electricity', 6200, -9], ['Transport', 2500, -12]]
-      .forEach(([category, amount, n]) => mk('expenses', { shopId: shop, date: day(n), category, amount, notes: '' }));
+    for (let mth = 5; mth >= 0; mth--) {
+      [['Rent', 12000, 2], ['Salaries', 25000, 28], ['Electricity', 4500 + Math.round(rnd() * 3000), 12], ['Transport', 1500 + Math.round(rnd() * 2000), 18]]
+        .forEach(([category, amount, dd]) => { const dt = day(-mth * 30 - (30 - dd)); if (dt <= asOf) mk('expenses', { shopId: shop, date: dt, category, amount, notes: '' }); });
+    }
 
     const inv1 = mk('investments', { name: 'Target Zarai shop', type: 'Business', startDate: day(-200), ownershipPct: 100, notes: '' });
     const inv2 = mk('investments', { name: 'Plot (partnership)', type: 'Property', startDate: day(-400), ownershipPct: 50, notes: '' });

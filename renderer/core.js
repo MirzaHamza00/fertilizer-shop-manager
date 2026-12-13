@@ -24,6 +24,7 @@
   const PERSONAL_CATEGORIES = ['Household', 'Education', 'Medical', 'Travel', 'Family', 'Charity', 'Other'];
   const INVESTMENT_TYPES = ['Business', 'Property', 'Land / Agriculture', 'Partnership', 'Savings', 'Other'];
   const PAY_METHODS = ['Cash', 'Bank', 'JazzCash', 'EasyPaisa', 'Cheque'];
+  const CLIENT_TYPES = ['Farmer', 'Dealer', 'Company', 'Other'];
 
   // ---------- small helpers ----------
   function uid() {
@@ -78,6 +79,7 @@
     if (!Array.isArray(d.shops)) d.shops = [];
     if (!d.shops.find(s => s.id === d.settings.shopId)) d.shops.push({ id: d.settings.shopId, name: d.settings.shopName });
     if (!d.settings.expiryWarnDays) d.settings.expiryWarnDays = 60;
+    d.customers.forEach(c => { if (!c.type) c.type = 'Farmer'; });
     d.schema = SCHEMA_VERSION;
     return d;
   }
@@ -288,6 +290,68 @@
     return { total: sum(ex, e => e.amount), byCategory: byCat, count: ex.length };
   }
 
+  // ---------- sale status & chart series ----------
+  // paid: fully paid · partial: part paid, rest on udhaar · unpaid: all on udhaar
+  function saleStatus(s) {
+    const due = round2(num(s.total) - num(s.paid));
+    if (due <= 0.009) return 'paid';
+    return num(s.paid) > 0.009 ? 'partial' : 'unpaid';
+  }
+
+  function dailySeries(d, shop, days, asOf) {
+    asOf = asOf || today();
+    const start = addDays(asOf, -(days - 1));
+    const map = {};
+    for (let i = 0; i < days; i++) map[addDays(start, i)] = { revenue: 0, paid: 0, count: 0 };
+    live(d.sales).filter(s => inShop(s, shop) && s.date >= start && s.date <= asOf).forEach(s => {
+      const m = map[s.date]; if (!m) return;
+      m.revenue = round2(m.revenue + num(s.total)); m.paid = round2(m.paid + num(s.paid)); m.count++;
+    });
+    return Object.keys(map).sort().map(date => Object.assign({ date }, map[date]));
+  }
+
+  function monthKeyAdd(key, n) {
+    let [y, m] = key.split('-').map(Number);
+    m += n; while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; }
+    return y + '-' + pad(m);
+  }
+  function monthEnd(key) {
+    const [y, m] = key.split('-').map(Number);
+    return key + '-' + pad(new Date(y, m, 0).getDate());
+  }
+  function monthlySeries(d, shop, months, asOf) {
+    asOf = asOf || today();
+    const last = asOf.slice(0, 7);
+    const out = [];
+    for (let i = months - 1; i >= 0; i--) {
+      const key = monthKeyAdd(last, -i);
+      const to = i === 0 ? asOf : monthEnd(key);
+      const r = report(d, shop, key + '-01', to);
+      out.push({ month: key, revenue: r.revenue, expenses: r.expenseTotal, netProfit: r.netProfit, grossProfit: r.grossProfit });
+    }
+    return out;
+  }
+
+  function categorySales(d, shop, from, to) {
+    const by = {};
+    live(d.sales).filter(s => inShop(s, shop) && inRange(s, from, to)).forEach(s => (s.items || []).forEach(it => {
+      const p = byId(d.products, it.productId);
+      const cat = (p && p.category) || 'Other';
+      by[cat] = round2((by[cat] || 0) + num(it.qty) * num(it.unitPrice));
+    }));
+    return Object.entries(by).map(([category, revenue]) => ({ category, revenue })).sort((a, b) => b.revenue - a.revenue);
+  }
+
+  // Compact money for charts: Rs 950 · Rs 45.2k · Rs 12.3 lakh · Rs 1.2 crore
+  function moneyShort(n) {
+    n = num(n); const a = Math.abs(n), sg = n < 0 ? '-' : '';
+    const f = v => (Math.round(v * 10) / 10).toString();
+    if (a >= 1e7) return sg + 'Rs ' + f(a / 1e7) + ' cr';
+    if (a >= 1e5) return sg + 'Rs ' + f(a / 1e5) + ' lakh';
+    if (a >= 1e3) return sg + 'Rs ' + f(a / 1e3) + 'k';
+    return sg + 'Rs ' + Math.round(a);
+  }
+
   // ---------- transfer between laptops ----------
   function exportData(d, includePrivate) {
     const out = JSON.parse(JSON.stringify(d));
@@ -384,11 +448,12 @@
 
   return {
     SCHEMA_VERSION, SHOP_COLLECTIONS, MASTER_COLLECTIONS, PRIVATE_COLLECTIONS, ALL_COLLECTIONS,
-    PRODUCT_CATEGORIES, UNITS, EXPENSE_CATEGORIES, PERSONAL_CATEGORIES, INVESTMENT_TYPES, PAY_METHODS,
+    PRODUCT_CATEGORIES, UNITS, EXPENSE_CATEGORIES, PERSONAL_CATEGORIES, INVESTMENT_TYPES, PAY_METHODS, CLIENT_TYPES,
     uid, today, addDays, monthStart, num, round2, sum, money, qtyFmt, live, inShop, inRange, byId, stamp,
     emptyData, migrate, shopName, batches, batchStatus, stockSummary, allocate,
     customerLedger, customerBalance, customerLastPayment, supplierLedger, supplierBalance,
     saleCost, report, dashboard, investmentSummary, personalSummary,
+    saleStatus, dailySeries, monthlySeries, monthEnd, monthKeyAdd, categorySales, moneyShort,
     exportData, validateImport, mergeData, replaceData, toCSV
   };
 });

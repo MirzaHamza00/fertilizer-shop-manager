@@ -7,14 +7,14 @@ It runs on **Windows** and **Mac** laptops, works fully **offline**, and keeps e
 
 | Area | What you can do |
 |---|---|
-| **Dashboard** | Today's sales, cash received, this month's profit, udhaar to collect, money owed to suppliers, stock value, expiring and low stock |
-| **Sales** | Bill with several items, discount, paid now + rest on udhaar, printable receipt. Stock is taken from the batch that expires first, and expired stock can't be sold |
+| **Dashboard** | Today's and this month's sales (with change vs before), net profit, udhaar to collect, a 30-day sales chart, sales vs expenses for 6 months, sales by category, how sales were paid, expiry and low-stock alerts, top udhaar clients |
+| **Sales** | Bill with several items and a discount. Search a client or type a new name (the client is created automatically); leave it empty for a walk-in. A clear status shows **Fully paid**, **Partly paid** or **Udhaar**, and each sale in the list carries that status. Printable receipt. Stock is taken from the batch that expires first, and expired stock can't be sold |
 | **Purchases** | Stock in, with batch no., expiry date and cost. Part-paid purchases go to the supplier's account |
 | **Stock & Products** | Product list, stock by batch, expiry warnings, write off expired or damaged stock |
-| **Farmers (Udhaar)** | Each farmer's account: sales, payments received, balance, last payment date |
+| **Clients** | Every client with a type (Farmer, Dealer, Company, Other) and their account: bills, payments, udhaar balance, last payment |
 | **Suppliers** | What you owe each supplier, and payments made |
 | **Shop Expenses** | Rent, salaries, electricity, transport and so on |
-| **Reports** | Sales, cost, gross profit, expenses, write-offs, net profit, cash in and out, best-selling products, for any dates |
+| **Reports** | Profit & loss, 12-month chart, best-selling products, sales and expenses by category, for any dates |
 | **Owner's Section** (PIN lock) | Every investment (business, property, partnership): money put in, returns, capital taken out. Personal and household expenses |
 | **Data & Settings** | Move or combine data between laptops, backups, export to Excel, PIN |
 
@@ -100,5 +100,5 @@ npm test         # data logic tests
 
 The project has no frameworks and no build step:
 - `renderer/core.js` holds all calculations and is tested in `test/core.test.js`
-- `renderer/app.js` holds the screens
+- `renderer/app.js` holds the screens, and `renderer/charts.js` the icons and charts
 - `main.js` and `preload.js` handle file storage
