@@ -17,13 +17,17 @@ exports.default = async function (context) {
   const fw = path.join(appPath, 'Contents', 'Frameworks');
   console.log('Ad-hoc signing (inside out):', appPath);
 
-  // 1. Loose libraries inside frameworks
+  // 1. Loose libraries and helper programs inside frameworks (deepest first)
   const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => {
     const p = path.join(dir, e.name);
     if (e.isSymbolicLink()) return [];
     return e.isDirectory() ? walk(p) : [p];
   });
-  walk(fw).filter(f => /\.(dylib|so|node)$/.test(f)).forEach(sign);
+  const isExec = f => { try { return (fs.statSync(f).mode & 0o111) !== 0; } catch (e) { return false; } };
+  walk(fw)
+    .filter(f => /\.(dylib|so|node)$/.test(f) || (isExec(f) && !/\.app\/Contents\/MacOS\//.test(f)))
+    .sort((a, b) => b.split(path.sep).length - a.split(path.sep).length)
+    .forEach(sign);
 
   // 2. Frameworks, then helper apps
   const items = fs.readdirSync(fw);
