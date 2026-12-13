@@ -400,3 +400,53 @@ input:user-invalid, select:user-invalid { border-color: var(--bad); box-shadow: 
 h4.sec { margin: 4px 0 8px; font-size: 12.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 tr.click td:first-child { position: relative; }
 @media (max-width: 1200px) { .new-grid { grid-template-columns: 1fr 1fr; } }
+
+/* ---------- v1.3 ---------- */
+/* Modals always fit the screen: header and buttons stay put, the middle scrolls */
+.modal-wrap { align-items: center; padding: 24px 16px; overflow: hidden; }
+.modal { display: flex; max-height: calc(100vh - 48px); }
+.modal > form { display: flex; flex-direction: column; width: 100%; min-height: 0; }
+.modal-head, .modal-foot { flex: none; }
+.modal-body { flex: 1; min-height: 0; overflow-y: auto; padding-top: 4px; }
+.modal .lines-wrap { max-height: none; overflow: visible; }
+.modal .lines-wrap thead th { position: static; }
+.modal-foot { flex-wrap: wrap; align-items: center; }
+.discard { flex-basis: 100%; display: flex; align-items: center; gap: 8px; background: var(--warn-bg); color: var(--warn); border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; font-weight: 600; font-size: 13px; }
+.discard span { flex: 1; display: inline-flex; align-items: center; gap: 6px; }
+button.danger-solid { background: var(--bad); border-color: var(--bad); color: #fff; }
+button.danger-solid:hover { background: #a92324; border-color: #a92324; }
+/* Automatic numbers */
+input.auto { background: #f3f5f8; color: var(--ink-2); font-weight: 600; cursor: default; border-style: dashed; }
+input.auto:focus { box-shadow: none; border-color: #dde2ea; }
+.grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+/* Client results list */
+.results { max-height: 280px; overflow-y: auto; border: 1px solid var(--line); background: #fff; padding: 4px; box-shadow: var(--shadow); }
+.results:empty { display: none; border: none; }
+/* Opening stock box */
+.opening { margin-top: 6px; padding: 14px; border: 1px dashed #c9d2de; border-radius: 12px; background: #fafbfc; }
+.opening .field { margin-bottom: 8px; }
+/* Top bar: bell + backup */
+.bell-wrap { position: relative; }
+.icon-btn { position: relative; padding: 8px 10px; }
+.icon-btn.on { background: var(--brand-50); border-color: var(--brand-100); color: var(--brand-600); }
+.bell-badge { position: absolute; top: -6px; right: -6px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 99px; background: var(--bad); color: #fff; font-size: 11px; display: grid; place-items: center; border: 2px solid #fff; }
+.bell-panel { position: absolute; right: 0; top: calc(100% + 8px); width: 400px; max-width: calc(100vw - 40px); background: #fff; border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow-lg); z-index: 40; overflow: hidden; }
+.bp-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--line-2); }
+.bp-list { max-height: 60vh; overflow-y: auto; padding: 6px; }
+.bp-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px; border-radius: 10px; cursor: pointer; }
+.bp-item > div { flex: 1; min-width: 0; }
+.bp-item:hover { background: #f6f8fb; }
+.bp-item .ghost { opacity: .55; }
+.bp-item:hover .ghost { opacity: 1; }
+/* Settings */
+.backup-hero { display: flex; align-items: center; gap: 20px; padding: 16px; border-radius: 12px; background: linear-gradient(135deg, #f0faf5, #f7fbff); border: 1px solid var(--brand-100); }
+.backup-hero > div { flex: 1; }
+.backup-hero p { margin: 4px 0 0; }
+button.big { padding: 12px 20px; font-size: 15px; border-radius: 12px; }
+.subcard { border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+.subcard .sec { margin-top: 0; }
+label.radio { font-weight: 400; color: var(--ink-2); margin-bottom: 10px; display: flex; gap: 8px; align-items: flex-start; }
+label.radio input { margin-top: 3px; }
+.subcard button { margin-top: 4px; }
+@media (max-width: 1200px) { .grid4 { grid-template-columns: 1fr 1fr; } }
+.modal:not(.wide):not(.xl) .grid4 { grid-template-columns: 1fr 1fr; }

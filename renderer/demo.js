@@ -84,6 +84,7 @@
     mk('investmentTxns', { investmentId: inv2.id, date: day(-400), kind: 'invest', amount: 2500000, notes: 'My share' });
     [['Household', 40000, -10], ['Education', 15000, -12], ['Travel', 8000, -5]]
       .forEach(([category, amount, n]) => mk('personalExpenses', { date: day(n), category, amount, notes: '' }));
+    C.assignNumbers(d);
     return d;
   }
   return { build };

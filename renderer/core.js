@@ -25,6 +25,11 @@
   const INVESTMENT_TYPES = ['Business', 'Property', 'Land / Agriculture', 'Partnership', 'Savings', 'Other'];
   const PAY_METHODS = ['Cash', 'Bank', 'JazzCash', 'EasyPaisa', 'Cheque'];
   const CLIENT_TYPES = ['Farmer', 'Dealer', 'Company', 'Other'];
+  // Automatic, read-only serial numbers (per shop)
+  const NUMBERING = {
+    sales: { field: 'invoiceNo', prefix: 'S-' }, purchases: { field: 'no', prefix: 'P-' },
+    customerPayments: { field: 'no', prefix: 'R-' }, supplierPayments: { field: 'no', prefix: 'SP-' }, expenses: { field: 'no', prefix: 'E-' }
+  };
 
   // ---------- small helpers ----------
   function uid() {
@@ -64,7 +69,8 @@
       schema: SCHEMA_VERSION,
       settings: {
         shopId, shopName: shopName || 'My Shop', ownerName: '', pinHash: '',
-        expiryWarnDays: 60, createdAt: new Date().toISOString(), setupDone: false
+        expiryWarnDays: 60, udhaarLimit: 50000, backupHour: 18, lastBackupAt: '', dismissed: {},
+        createdAt: new Date().toISOString(), setupDone: false
       },
       shops: [{ id: shopId, name: shopName || 'My Shop' }]
     };
@@ -80,7 +86,30 @@
     if (!d.shops.find(s => s.id === d.settings.shopId)) d.shops.push({ id: d.settings.shopId, name: d.settings.shopName });
     if (!d.settings.expiryWarnDays) d.settings.expiryWarnDays = 60;
     d.customers.forEach(c => { if (!c.type) c.type = 'Farmer'; });
+    if (d.settings.udhaarLimit === undefined) d.settings.udhaarLimit = 50000;
+    if (d.settings.backupHour === undefined) d.settings.backupHour = 18;
+    if (!d.settings.dismissed) d.settings.dismissed = {};
+    if (d.settings.lastBackupAt === undefined) d.settings.lastBackupAt = '';
+    assignNumbers(d);
     d.schema = SCHEMA_VERSION;
+    return d;
+  }
+
+  function numOf(v) { const n = parseInt(String(v || '').replace(/\D/g, ''), 10); return isFinite(n) ? n : 0; }
+  function nextNo(d, coll, shopId) {
+    const cfg = NUMBERING[coll];
+    let max = 1000;
+    (d[coll] || []).forEach(r => { if (r.shopId === shopId && String(r[cfg.field] || '').startsWith(cfg.prefix)) max = Math.max(max, numOf(r[cfg.field])); });
+    return cfg.prefix + (max + 1);
+  }
+  // Give every record that has no serial number one, in date order.
+  function assignNumbers(d) {
+    Object.keys(NUMBERING).forEach(coll => {
+      const cfg = NUMBERING[coll];
+      (d[coll] || []).filter(r => !String(r[cfg.field] || '').startsWith(cfg.prefix))
+        .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.updatedAt || '').localeCompare(b.updatedAt || ''))
+        .forEach(r => { r[cfg.field] = nextNo(d, coll, r.shopId); });
+    });
     return d;
   }
 
@@ -215,7 +244,7 @@
   function report(d, shop, from, to) {
     const sales = live(d.sales).filter(s => inShop(s, shop) && inRange(s, from, to));
     const expenses = live(d.expenses).filter(e => inShop(e, shop) && inRange(e, from, to));
-    const purchases = live(d.purchases).filter(p => inShop(p, shop) && inRange(p, from, to));
+    const purchases = live(d.purchases).filter(p => inShop(p, shop) && inRange(p, from, to) && p.kind !== 'opening');
     const custPay = live(d.customerPayments).filter(p => inShop(p, shop) && inRange(p, from, to));
     const supPay = live(d.supplierPayments).filter(p => inShop(p, shop) && inRange(p, from, to));
     const adjustments = live(d.adjustments).filter(a => inShop(a, shop) && inRange(a, from, to));
@@ -352,6 +381,34 @@
     return sg + 'Rs ' + Math.round(a);
   }
 
+  // ---------- notifications ----------
+  // Returns everything that needs attention now. The app hides items dismissed today.
+  function alerts(d, now) {
+    now = now || new Date();
+    const t = today(now), out = [], set = d.settings, own = set.shopId;
+    const warn = set.expiryWarnDays || 60;
+    stockSummary(d, own, t).forEach(s => {
+      s.batches.forEach(b => {
+        const st = batchStatus(b, warn, t);
+        if (st === 'expired') out.push({ id: 'exp:' + b.id, type: 'expiry', level: 'bad', title: s.product.name + ' has expired', text: `Batch ${b.batchNo || '-'} expired ${b.expiry} · ${qtyFmt(b.qty)} ${s.product.unit || ''} left`, ref: s.product.id });
+        else if (st === 'expiring') out.push({ id: 'exs:' + b.id, type: 'expiry', level: 'warn', title: s.product.name + ' expires soon', text: `Batch ${b.batchNo || '-'} expires ${b.expiry} · ${qtyFmt(b.qty)} ${s.product.unit || ''} left`, ref: s.product.id });
+      });
+      if (s.low) out.push({ id: 'low:' + s.product.id + ':' + qtyFmt(s.sellable), type: 'stock', level: s.sellable <= 0 ? 'bad' : 'warn', title: s.sellable <= 0 ? s.product.name + ' is out of stock' : 'Low stock: ' + s.product.name, text: `${qtyFmt(s.sellable)} ${s.product.unit || ''} left · reorder level ${qtyFmt(s.product.reorderLevel)}`, ref: s.product.id });
+    });
+    const limit = num(set.udhaarLimit);
+    if (limit > 0) live(d.customers).forEach(c => {
+      const bal = customerBalance(d, c.id, 'all');
+      if (bal > limit) out.push({ id: 'udh:' + c.id, type: 'udhaar', level: 'warn', title: c.name + ' owes ' + money(bal), text: 'Above your udhaar limit of ' + money(limit), ref: c.id });
+    });
+    const last = set.lastBackupAt ? today(new Date(set.lastBackupAt)) : '';
+    const hasData = live(d.sales).length + live(d.purchases).length > 0;
+    const overdue = hasData && (!last || last < addDays(t, -1));
+    const due = hasData && last < t && now.getHours() >= num(set.backupHour);
+    if (overdue || due) out.push({ id: 'bak:' + t, type: 'backup', level: overdue ? 'bad' : 'info', title: overdue ? (last ? 'No backup since ' + last : 'No backup yet') : 'Time for today\'s backup', text: 'Click Backup and save the file in your Google Drive folder.' });
+    const order = { bad: 0, warn: 1, info: 2 };
+    return out.sort((a, b) => order[a.level] - order[b.level]);
+  }
+
   // ---------- transfer between laptops ----------
   function exportData(d, includePrivate) {
     const out = JSON.parse(JSON.stringify(d));
@@ -448,7 +505,8 @@
 
   return {
     SCHEMA_VERSION, SHOP_COLLECTIONS, MASTER_COLLECTIONS, PRIVATE_COLLECTIONS, ALL_COLLECTIONS,
-    PRODUCT_CATEGORIES, UNITS, EXPENSE_CATEGORIES, PERSONAL_CATEGORIES, INVESTMENT_TYPES, PAY_METHODS, CLIENT_TYPES,
+    PRODUCT_CATEGORIES, UNITS, EXPENSE_CATEGORIES, PERSONAL_CATEGORIES, INVESTMENT_TYPES, PAY_METHODS, CLIENT_TYPES, NUMBERING,
+    nextNo, assignNumbers, alerts,
     uid, today, addDays, monthStart, num, round2, sum, money, qtyFmt, live, inShop, inRange, byId, stamp,
     emptyData, migrate, shopName, batches, batchStatus, stockSummary, allocate,
     customerLedger, customerBalance, customerLastPayment, supplierLedger, supplierBalance,

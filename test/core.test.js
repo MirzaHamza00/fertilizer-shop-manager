@@ -174,4 +174,39 @@ t('CSV escapes commas and quotes', () => {
   assert.ok(csv.includes('"say ""hi"""'));
 });
 
+t('serial numbers are assigned in date order and continue', () => {
+  const A = C.emptyData('A'); const sh = A.settings.shopId;
+  A.expenses.push({ id: 'e2', shopId: sh, date: '2026-12-02', amount: 1 }, { id: 'e1', shopId: sh, date: '2026-12-01', amount: 1 });
+  C.assignNumbers(A);
+  assert.strictEqual(C.byId(A.expenses, 'e1').no, 'E-1001');
+  assert.strictEqual(C.byId(A.expenses, 'e2').no, 'E-1002');
+  assert.strictEqual(C.nextNo(A, 'expenses', sh), 'E-1003');
+  assert.strictEqual(C.nextNo(A, 'sales', sh), 'S-1001');
+});
+
+t('opening stock adds stock but is not a purchase or cash out', () => {
+  const A = C.emptyData('A'); const sh = A.settings.shopId;
+  A.products.push({ id: 'p', name: 'X', reorderLevel: 0 });
+  A.purchases.push({ id: 'o', shopId: sh, date: asOf, kind: 'opening', supplierId: '', total: 500, paid: 500, items: [{ id: 'b', productId: 'p', qty: 10, unitCost: 50 }] });
+  assert.strictEqual(C.stockSummary(A, sh, asOf)[0].qty, 10);
+  const r = C.report(A, sh, asOf, asOf);
+  assert.strictEqual(r.purchasesTotal, 0); assert.strictEqual(r.cashOut, 0);
+});
+
+t('alerts: low stock, udhaar limit and backup reminder', () => {
+  const A = Demo.build(C.emptyData('A'), asOf);
+  A.settings.udhaarLimit = 50000;
+  const at6pm = new Date(asOf + 'T19:00:00');
+  const al = C.alerts(A, at6pm);
+  assert.ok(al.some(a => a.type === 'udhaar'));
+  assert.ok(al.some(a => a.type === 'stock'));
+  assert.ok(al.some(a => a.type === 'backup' && a.level === 'bad'), 'never backed up');
+  A.settings.lastBackupAt = new Date(C.addDays(asOf, -1) + 'T20:00:00').toISOString();
+  assert.ok(C.alerts(A, at6pm).some(a => a.type === 'backup' && a.level === 'info'), 'evening reminder after yesterday\'s backup');
+  A.settings.lastBackupAt = new Date(asOf + 'T18:30:00').toISOString();
+  assert.ok(!C.alerts(A, at6pm).some(a => a.type === 'backup'), 'already backed up today');
+  A.settings.lastBackupAt = new Date(C.addDays(asOf, -1) + 'T20:00:00').toISOString();
+  assert.ok(!C.alerts(A, new Date(asOf + 'T10:00:00')).some(a => a.type === 'backup'), 'not before backup hour');
+});
+
 console.log(`\n${passed} tests passed`);

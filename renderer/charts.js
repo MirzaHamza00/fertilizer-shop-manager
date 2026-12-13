@@ -34,7 +34,10 @@
     clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
     refresh: 'M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4',
     tag: 'M3 12V3h9l9 9-9 9zM7.5 7.5h.01',
-    trend: 'M3 17l6-6 4 4 8-8M15 7h6v6'
+    trend: 'M3 17l6-6 4 4 8-8M15 7h6v6',
+    bell: 'M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0',
+    cloud: 'M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4 12a4 4 0 0 0 .5 7zM12 12v6M9 15l3-3 3 3',
+    file: 'M14 3H6v18h12V7zM14 3v4h4M9 13h6M9 17h6'
   };
   function icon(name, size, cls) {
     size = size || 18;

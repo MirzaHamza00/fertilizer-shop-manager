@@ -23,6 +23,18 @@
     },
     async info() { return { version: 'browser', dataPath: 'Browser storage', platform: 'browser' }; },
     async openBackups() { return { ok: false }; },
+    async saveBinary(name, bytes) { download(name, bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); return { ok: true, path: name }; },
+    async openFile() {
+      return new Promise(res => {
+        const inp = document.createElement('input');
+        inp.type = 'file'; inp.accept = '.xlsx,.json';
+        inp.onchange = () => {
+          const f = inp.files[0]; if (!f) return res({ ok: false });
+          const r = new FileReader(); r.onload = () => res({ ok: true, bytes: r.result, path: f.name }); r.readAsArrayBuffer(f);
+        };
+        inp.click();
+      });
+    },
     async backupNow() { return { ok: true }; },
     saveSync(json) { try { localStorage.setItem('zarai-data', json); } catch (e) { memStore = json; } return { ok: true }; }
   };
@@ -85,11 +97,6 @@
     return `<div class="panel ${cls || ''}"><div class="panel-head"><h3>${title}</h3>${right ? `<div class="toolbar">${right}</div>` : ''}</div>${body}</div>`;
   }
   const empty = (text, ic) => `<div class="empty">${I(ic || 'box', 28)}<div>${text}</div></div>`;
-  function nextNo(coll, prefix) {
-    let max = 1000;
-    C.live(D()[coll]).filter(r => r.shopId === own()).forEach(r => { const n = parseInt(String(r.invoiceNo || '').replace(/\D/g, ''), 10); if (n > max) max = n; });
-    return prefix + (max + 1);
-  }
   async function sha(text) {
     const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('zarai:' + text));
     return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
@@ -114,6 +121,22 @@
     m.classList.remove('hidden');
     const form = m.querySelector('#mform');
     m.querySelectorAll('[data-close]').forEach(b => b.onclick = closeModal);
+    let dirty = false;
+    form.addEventListener('input', () => { dirty = true; });
+    form.addEventListener('change', () => { dirty = true; });
+    // Click outside (or Escape) closes; if something was typed, ask first.
+    m._tryClose = () => {
+      if (!dirty || !onSubmit) return closeModal();
+      const foot = form.querySelector('.modal-foot');
+      if (foot.querySelector('.discard')) return;
+      const bar = document.createElement('div'); bar.className = 'discard';
+      bar.innerHTML = `<span>${Viz.icon('alert', 16)} Discard your changes?</span><button type="button" class="ghost small" data-k>Keep editing</button><button type="button" class="small danger-solid" data-d>Discard</button>`;
+      foot.prepend(bar);
+      bar.querySelector('[data-k]').onclick = () => bar.remove();
+      bar.querySelector('[data-d]').onclick = closeModal;
+    };
+    m.onmousedown = e => { m._down = e.target === m; };
+    m.onclick = e => { if (e.target === m && m._down) m._tryClose(); };
     form.onsubmit = async e => {
       e.preventDefault();
       if (!onSubmit) return closeModal();
@@ -172,6 +195,9 @@
         .concat([{ value: 'all', label: 'All shops combined' }]);
       html += `<select id="shopSel" class="shop-sel">${opts(list, S.shop)}</select>`;
     }
+    const nAl = activeAlerts().length, lb = d.settings.lastBackupAt;
+    html += `<div class="bell-wrap"><button class="icon-btn ${S.bellOpen ? 'on' : ''}" data-act="toggleBell" title="Notifications">${I('bell', 18)}${nAl ? `<b class="bell-badge">${nAl > 9 ? '9+' : nAl}</b>` : ''}</button>${S.bellOpen ? bellPanel() : ''}</div>`;
+    html += `<button data-act="backupNow" title="${lb ? 'Last backup ' + new Date(lb).toLocaleString('en-GB') : 'No backup yet'}">${I('cloud', 16)} Backup</button>`;
     if (S.view !== 'owner' && S.view !== 'settings') html += `<button class="primary" data-act="newSale" title="Shortcut: N">${I('plus', 16)} New sale</button>`;
     top.innerHTML = html;
     const ss = top.querySelector('#shopSel'); if (ss) ss.onchange = e => { S.shop = e.target.value; render(); };
@@ -338,7 +364,7 @@
     const body = `<div class="sale">
       <div class="sale-main">
         <div class="sale-meta"><div class="field"><label>Date</label><input type="date" name="date" value="${editing ? editing.date : C.today()}" required></div>
-          <div class="field"><label>Bill no.</label><input name="invoiceNo" value="${esc(editing ? editing.invoiceNo : nextNo('sales', 'S-'))}" required></div></div>
+          <div class="field"><label>Bill no.</label><input name="invoiceNo" class="auto" readonly tabindex="-1" value="${esc(editing ? editing.invoiceNo : C.nextNo(d, 'sales', own()))}" title="Numbered automatically"></div></div>
         <div class="field"><label>Customer</label>
           <div class="segs mode" id="mode"><button type="button" class="seg" data-m="walk">${I('users', 15)} Walk-in</button><button type="button" class="seg" data-m="existing">${I('search', 15)} Existing client</button><button type="button" class="seg" data-m="new">${I('userPlus', 15)} New client</button></div>
           <div id="clientArea"></div></div>
@@ -379,14 +405,18 @@
             const cl = area.querySelector('#cl'), res = area.querySelector('#res');
             const drawRes = () => {
               const q = st.q.trim().toLowerCase();
-              if (!q) { res.innerHTML = clients.length ? '' : `<div class="hint">No clients yet. Use <b>New client</b>.</div>`; return; }
-              const m = clients.filter(c => (c.name + ' ' + (c.village || '') + ' ' + (c.phone || '')).toLowerCase().includes(q)).slice(0, 6);
+              if (!clients.length) { res.innerHTML = `<div class="hint">No clients yet. Use <b>New client</b>.</div>`; return; }
+              if (!q && !st.open) { res.innerHTML = ''; return; }
+              const m = clients.filter(c => !q || (c.name + ' ' + (c.village || '') + ' ' + (c.phone || '')).toLowerCase().includes(q));
               res.innerHTML = m.map(c => { const b = C.customerBalance(d, c.id, 'all'); return `<div class="sug" data-id="${c.id}">${avatar(c.name)}<div><b>${esc(c.name)}</b><div class="hint">${esc([c.type, c.village, c.phone].filter(Boolean).join(' · '))}</div></div>${b > 0.009 ? `<span class="neg">${M(b)}</span>` : ''}</div>`; }).join('')
-                + `<button type="button" class="ghost small add-new" id="asNew">${I('userPlus', 14)} Add “${esc(st.q.trim())}” as a new client</button>`;
-              res.querySelectorAll('.sug').forEach(el => el.onclick = () => { st.client = el.dataset.id; st.q = ''; drawClient(); });
-              res.querySelector('#asNew').onclick = () => { st.mode = 'new'; st.name = st.q.trim(); drawClient(); };
+                + (q ? `<button type="button" class="ghost small add-new" id="asNew">${I('userPlus', 14)} Add “${esc(st.q.trim())}” as a new client</button>` : '');
+              if (!m.length && q) res.innerHTML = `<div class="hint" style="padding:8px 10px">No client matches “${esc(st.q.trim())}”.</div>` + res.innerHTML;
+              res.querySelectorAll('.sug').forEach(el => el.onmousedown = e => { e.preventDefault(); st.client = el.dataset.id; st.q = ''; st.open = false; drawClient(); });
+              const an = res.querySelector('#asNew'); if (an) an.onmousedown = e => { e.preventDefault(); st.mode = 'new'; st.name = st.q.trim(); st.open = false; drawClient(); };
             };
-            cl.oninput = () => { st.q = cl.value; drawRes(); };
+            cl.oninput = () => { st.q = cl.value; st.open = true; drawRes(); };
+            cl.onfocus = () => { st.open = true; drawRes(); };
+            cl.onblur = () => setTimeout(() => { if (!area.contains(document.activeElement)) { st.open = false; if (area.querySelector('#res')) drawRes(); } }, 120);
             drawRes();
           } else {
             const dup = clients.find(c => c.name.toLowerCase() === st.name.trim().toLowerCase());
@@ -513,7 +543,7 @@
           if (ex) customerId = ex.id;
           else { const c = C.stamp({ id: C.uid(), name: st.name.trim(), type: st.type, phone: st.phone, village: st.village, notes: '', openingBalance: 0 }); d.customers.push(c); customerId = c.id; }
         }
-        const fields = { date: fd.date, invoiceNo: fd.invoiceNo, customerId, items, discount, total, paid, notes: fd.notes };
+        const fields = { date: fd.date, invoiceNo: editing ? editing.invoiceNo : C.nextNo(d, 'sales', own()), customerId, items, discount, total, paid, notes: fd.notes };
         let rec;
         if (editing) { rec = Object.assign(editing, fields); C.stamp(rec); }
         else { rec = C.stamp(Object.assign({ id: C.uid(), shopId: own() }, fields)); d.sales.push(rec); }
@@ -577,7 +607,7 @@
     const list = byDateDesc(C.live(D().purchases).filter(x => C.inShop(x, S.shop) && C.inRange(x, p.from || C.monthStart(), p.to || C.today())));
     const rows = list.map(x => {
       const due = C.round2(x.total - x.paid);
-      return `<tr class="click" data-act="viewPurchase" data-id="${x.id}"><td class="muted">${fmtDate(x.date)}</td><td><b>${esc(x.invoiceNo || '—')}</b> ${shopTag(x)}</td><td>${esc(supName(x.supplierId))}</td><td>${(x.items || []).length} item(s)</td>
+      return `<tr class="click" data-act="viewPurchase" data-id="${x.id}"><td><b>${esc(x.no || '')}</b> ${shopTag(x)}</td><td class="muted">${fmtDate(x.date)}</td><td>${x.kind === 'opening' ? '<span class="pill">Opening stock</span>' : esc(supName(x.supplierId))}${x.invoiceNo ? `<div class="hint">Invoice ${esc(x.invoiceNo)}</div>` : ''}</td><td>${(x.items || []).length} item(s)</td>
       <td class="num">${M(x.total)}</td><td class="num">${M(x.paid)}</td><td class="num ${due > 0 ? 'pos' : ''}">${due > 0 ? M(due) : '-'}</td>
       <td class="num actions"><button class="ghost small" data-act="viewPurchase" data-id="${x.id}" title="View">${I('eye', 15)}</button>
       ${x.shopId === own() ? `<button class="ghost small danger" data-act="voidPurchase" data-id="${x.id}" title="Cancel purchase">${I('trash', 15)}</button>` : ''}</td></tr>`;
@@ -587,11 +617,11 @@
       ${kpi({ label: 'Paid to suppliers', value: M(C.sum(list, x => x.paid)), icon: 'coins', tone: 'green', sub: 'At purchase time' })}
       ${kpi({ label: 'Owed to suppliers now', value: M(owed), icon: 'truck', tone: owed > 0 ? 'amber' : 'green', sub: 'All suppliers' })}</div>
       <div class="panel"><div class="panel-head"><div class="toolbar">${rangeBar('p')}</div><button class="primary" data-act="newPurchase">${I('plus', 16)} New purchase</button></div>
-      ${rows ? `<table><thead><tr><th>Date</th><th>Invoice</th><th>Supplier</th><th>Items</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Still owed</th><th></th></tr></thead><tbody>${rows}</tbody>
+      ${rows ? `<table><thead><tr><th>No.</th><th>Date</th><th>Supplier</th><th>Items</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Still owed</th><th></th></tr></thead><tbody>${rows}</tbody>
       <tfoot><tr><td colspan="4">${list.length} purchase(s)</td><td class="num">${M(C.sum(list, x => x.total))}</td><td class="num">${M(C.sum(list, x => x.paid))}</td><td class="num">${M(C.sum(list, x => x.total - x.paid))}</td><td></td></tr></tfoot></table>`
       : '<div class="empty">No purchases in this period. Stock comes in through purchases.</div>'}</div>`;
   }
-  function newPurchase(editId) {
+  function newPurchase(editId, preProduct) {
     const d = D();
     const editing = editId ? C.byId(d.purchases, editId) : null;
     const products = sortedLive(d.products, 'name');
@@ -603,12 +633,13 @@
     const supOpts = [{ value: '', label: 'Cash purchase (no supplier account)' }].concat(sortedLive(d.suppliers, 'name').map(s => ({ value: s.id, label: s.name })));
     const defSup = editing ? editing.supplierId : ((sortedLive(d.suppliers, 'name')[0] || {}).id || '');
     openModal({
-      title: editing ? 'Edit purchase ' + (editing.invoiceNo || '') : 'New purchase (stock in)', wide: true, submit: editing ? 'Save changes' : 'Save purchase',
+      title: editing ? 'Edit ' + (editing.kind === 'opening' ? 'opening stock ' : 'purchase ') + (editing.no || '') : 'Add stock — new purchase', wide: true, submit: editing ? 'Save changes' : 'Save purchase',
       body: `${locked ? `<div class="note">${I('alert', 16)} Some stock from this purchase is already sold or written off, so products and quantities are locked. You can still change the other details.</div>` : ''}
-        <div class="grid3">
+        <div class="grid4">
+        <div class="field"><label>Purchase no.</label><input class="auto" readonly tabindex="-1" value="${esc(editing ? editing.no : C.nextNo(d, 'purchases', own()))}" title="Numbered automatically"></div>
         <div class="field"><label>Date</label><input type="date" name="date" value="${editing ? editing.date : C.today()}" required></div>
-        <div class="field"><label>Supplier</label><select name="supplierId">${opts(supOpts, defSup)}</select></div>
-        <div class="field"><label>Supplier invoice no.</label><input name="invoiceNo" value="${esc(editing ? editing.invoiceNo : '')}"></div></div>
+        <div class="field"><label>Supplier</label><select name="supplierId" ${editing && editing.kind === 'opening' ? 'disabled' : ''}>${opts(editing && editing.kind === 'opening' ? [{ value: '', label: 'Opening stock' }] : supOpts, defSup)}</select></div>
+        <div class="field"><label>Supplier's invoice no.</label><input name="invoiceNo" value="${esc(editing ? editing.invoiceNo : '')}" placeholder="Optional"></div></div>
         <div class="table-wrap lines-wrap"><table class="lines"><thead><tr><th style="width:32%">Product</th><th>Batch no.</th><th>Expiry date</th><th class="num">Qty</th><th class="num">Cost per unit</th><th class="num">Amount</th><th></th></tr></thead><tbody id="lines"></tbody></table></div>
         ${locked ? '' : `<button type="button" class="ghost small" id="addLine" style="margin-top:6px">${I('plus', 14)} Add item</button>`}
         <div class="totals"><div class="row grand"><span>Total</span><span id="tot">Rs 0</span></div>
@@ -646,7 +677,9 @@
         const al = form.querySelector('#addLine'); if (al) al.onclick = () => { addLine(); tb.lastElementChild.querySelector('select').focus(); };
         form.paid.oninput = () => { paidTouched = true; recalc(); }; form.supplierId.onchange = recalc;
         if (editing) (editing.items || []).forEach(addLine);
+        if (!editing && preProduct) addLine({ productId: preProduct, batchNo: '', expiry: '', qty: '', unitCost: '' });
         if (!locked) addLine();
+        if (!editing && preProduct) setTimeout(() => tb.querySelector('[data-f=b]').focus(), 40);
         form._lines = () => Array.from(tb.querySelectorAll('tr')).map(tr => ({
           id: tr.dataset.id || '', productId: tr.querySelector('[data-f=p]').value, batchNo: tr.querySelector('[data-f=b]').value.trim(), expiry: tr.querySelector('[data-f=e]').value,
           qty: C.num(tr.querySelector('[data-f=q]').value), unitCost: C.num(tr.querySelector('[data-f=c]').value)
@@ -665,7 +698,8 @@
         const paid = C.num(fd.paid);
         if (paid > total + 0.001) return 'Paid amount is more than the total.';
         if (!fd.supplierId && paid + 0.001 < total) return 'Choose a supplier if part of this purchase is unpaid.';
-        const fields = { date: fd.date, supplierId: fd.supplierId, invoiceNo: fd.invoiceNo, items, total, paid, notes: fd.notes };
+        const fields = { date: fd.date, supplierId: editing && editing.kind === 'opening' ? '' : fd.supplierId || '', invoiceNo: fd.invoiceNo, items, total, paid, notes: fd.notes };
+        if (!editing) fields.no = C.nextNo(d, 'purchases', own());
         if (editing) { Object.assign(editing, fields); C.stamp(editing); commit('Purchase updated'); }
         else { d.purchases.push(C.stamp(Object.assign({ id: C.uid(), shopId: own() }, fields))); commit('Purchase saved. Stock updated.'); }
       }
@@ -676,8 +710,8 @@
     const bs = C.batches(D(), 'all');
     const rows = (x.items || []).map(it => { const b = bs.find(z => z.id === it.id) || {}; return `<tr><td>${esc(prodName(it.productId))}</td><td>${esc(it.batchNo)}</td><td>${fmtDate(it.expiry)}</td><td class="num">${Q(it.qty)}</td><td class="num">${M(it.unitCost)}</td><td class="num">${M(it.qty * it.unitCost)}</td><td class="num">${Q(b.qty)}</td></tr>`; }).join('');
     openModal({
-      title: 'Purchase ' + (x.invoiceNo || '') + ' · ' + fmtDate(x.date), wide: true,
-      body: `<p><b>${esc(supName(x.supplierId))}</b> · ${fmtDate(x.date)} · ${esc(C.shopName(D(), x.shopId))}</p>
+      title: (x.kind === 'opening' ? 'Opening stock ' : 'Purchase ') + (x.no || '') + ' · ' + fmtDate(x.date), wide: true,
+      body: `<p><b>${x.kind === 'opening' ? 'Opening stock' : esc(supName(x.supplierId))}</b>${x.invoiceNo ? ' · Supplier invoice ' + esc(x.invoiceNo) : ''} · ${fmtDate(x.date)} · ${esc(C.shopName(D(), x.shopId))}</p>
       <table><thead><tr><th>Product</th><th>Batch</th><th>Expiry</th><th class="num">Qty</th><th class="num">Cost</th><th class="num">Amount</th><th class="num">Left now</th></tr></thead><tbody>${rows}</tbody>
       <tfoot><tr><td colspan="5">Total · Paid ${M(x.paid)}</td><td class="num">${M(x.total)}</td><td></td></tr></tfoot></table>${x.notes ? `<p class="hint">Notes: ${esc(x.notes)}</p>` : ''}`,
       extraFoot: x.shopId === own() ? `<button type="button" class="danger" id="voidB">${I('trash', 15)} Cancel purchase</button><button type="button" class="primary" id="editB">${I('edit', 15)} Edit</button>` : '',
@@ -710,11 +744,11 @@
     return kp + `<div class="panel"><div class="panel-head"><div class="toolbar">
         <div class="search">${I('search', 16)}<input id="stq" placeholder="Search product" value="${esc(p.q || '')}"></div>
         <select id="stc">${opts(C.PRODUCT_CATEGORIES, p.cat || '', 'All categories')}</select></div>
-        <div class="toolbar"><button class="ghost" data-act="exportStock">${I('download', 16)} Excel</button><button class="primary" data-act="newProduct">${I('plus', 16)} Add product</button></div></div>
+        <div class="toolbar"><button class="ghost" data-act="exportStock">${I('download', 16)} Excel</button><button data-act="newPurchase">${I('box', 16)} Add stock</button><button class="primary" data-act="newProduct">${I('plus', 16)} Add product</button></div></div>
       ${rows ? `<table><thead><tr><th>Product</th><th>Category</th><th class="num">In stock</th><th class="num">Sellable</th><th class="num">Sale price</th><th class="num">Value (cost)</th><th>Next expiry</th><th></th></tr></thead><tbody>${rows}</tbody>
       <tfoot><tr><td colspan="5">${list.length} product(s)</td><td class="num">${M(C.sum(list, s => s.value))}</td><td colspan="2"></td></tr></tfoot></table>`
-      : '<div class="empty">No products yet. Click “Add product” to start your list.</div>'}</div>
-      <p class="hint">“Sellable” leaves out expired batches. Click a product to see its batches, edit it, or write off damaged / expired stock.</p>`;
+      : empty('No products yet. Click <b>Add product</b> — you can enter the stock you already have at the same time.', 'box')}</div>
+      <p class="hint">Stock goes up with <b>Add stock</b> (buying from a supplier) or as opening stock when you add a product, and goes down with each sale. “Sellable” leaves out expired batches. Click a product to see its batches, add stock, edit it or write off damaged stock.</p>`;
   }
   function afterStock(v) {
     const q = v.querySelector('#stq'), c = v.querySelector('#stc');
@@ -730,7 +764,17 @@
         <div class="field"><label>Unit</label><select name="unit" required>${opts(C.UNITS, p.unit || 'Bottle')}</select></div>
         <div class="field"><label>Sale price (Rs per unit)</label><input type="number" step="any" min="0" name="salePrice" value="${esc(p.salePrice || '')}" required></div>
         <div class="field"><label>Reorder when stock falls to</label><input type="number" step="any" min="0" name="reorderLevel" value="${esc(p.reorderLevel || '')}"></div></div>
-        <div class="field"><label>Notes</label><input name="notes" value="${esc(p.notes)}" placeholder="e.g. pack size, company"></div>`,
+        <div class="field"><label>Notes</label><input name="notes" value="${esc(p.notes)}" placeholder="e.g. pack size, company"></div>
+        ${p.id ? '' : `<div class="opening"><h4 class="sec">${I('box', 14)} Stock you already have (optional)</h4>
+          <div class="grid4"><div class="field"><label>Quantity</label><input type="number" step="any" min="0" name="oQty" placeholder="0"></div>
+          <div class="field"><label>Cost per unit (Rs)</label><input type="number" step="any" min="0" name="oCost"></div>
+          <div class="field"><label>Batch no.</label><input name="oBatch" placeholder="Optional"></div>
+          <div class="field"><label>Expiry date</label><input type="date" name="oExpiry"></div></div>
+          <div class="hint">New stock you buy later is added with <b>Add stock</b>.</div></div>`}`,
+      onOpen(form) {
+        const q = form.oQty, c = form.oCost;
+        if (q) q.oninput = () => { c.required = C.num(q.value) > 0; markRequired(form); if (!c.required) { const l = c.closest('.field').querySelector('label'); l.classList.remove('req'); } };
+      },
       onSubmit(fd) {
         const name = fd.name.trim();
         if (!name) return 'Enter a name.';
@@ -739,7 +783,14 @@
         Object.assign(rec, { name, category: fd.category, unit: fd.unit, salePrice: C.num(fd.salePrice), reorderLevel: C.num(fd.reorderLevel), notes: fd.notes });
         C.stamp(rec);
         if (!p.id) D().products.push(rec);
-        commit('Product saved');
+        const oq = C.num(fd.oQty);
+        if (!p.id && oq > 0) {
+          if (C.num(fd.oCost) <= 0) return 'Enter the cost per unit for the stock you already have.';
+          const item = { id: C.uid(), productId: rec.id, batchNo: (fd.oBatch || '').trim(), expiry: fd.oExpiry || '', qty: oq, unitCost: C.num(fd.oCost) };
+          const total = C.round2(oq * item.unitCost);
+          D().purchases.push(C.stamp({ id: C.uid(), shopId: own(), no: C.nextNo(D(), 'purchases', own()), kind: 'opening', date: C.today(), supplierId: '', invoiceNo: '', items: [item], total, paid: total, notes: 'Opening stock' }));
+        }
+        commit(oq > 0 && !p.id ? 'Product saved with ' + Q(oq) + ' in stock' : 'Product saved');
       }
     });
   }
@@ -757,10 +808,11 @@
     openModal({
       title: p.name, wide: true,
       body: `<p class="hint">${esc(p.category)} · ${esc(p.unit || '')} · Sale price ${M(p.salePrice)} · Reorder at ${Q(p.reorderLevel)}</p>
-        <h4>Batches in stock</h4>${rows ? `<table><thead><tr><th>Batch</th>${shopCol() ? '<th>Shop</th>' : ''}<th>Received</th><th>Expiry</th><th class="num">Qty left</th><th class="num">Cost</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">No stock. Add it through a purchase.</div>'}`,
-      extraFoot: `${!used ? '<button type="button" class="danger" id="delP">Delete product</button>' : ''}<button type="button" id="editP">Edit product</button>`,
+        <h4>Batches in stock</h4>${rows ? `<table><thead><tr><th>Batch</th>${shopCol() ? '<th>Shop</th>' : ''}<th>Received</th><th>Expiry</th><th class="num">Qty left</th><th class="num">Cost</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : empty('No stock of this product yet. Click <b>Add stock</b>.', 'box')}`,
+      extraFoot: `${!used ? `<button type="button" class="danger" id="delP">${I('trash', 15)} Delete</button>` : ''}<button type="button" id="editP">${I('edit', 15)} Edit product</button><button type="button" class="primary" id="addS">${I('plus', 15)} Add stock</button>`,
       onOpen(form) {
         form.querySelector('#editP').onclick = () => productForm(p);
+        form.querySelector('#addS').onclick = () => newPurchase(null, p.id);
         const del = form.querySelector('#delP');
         if (del) del.onclick = () => confirmBox('Delete product', `Delete <b>${esc(p.name)}</b>?`, 'Delete', () => { p.deleted = true; C.stamp(p); commit('Product deleted'); });
       }
@@ -873,7 +925,8 @@
     const label = r => r.name + ' — balance ' + M(isC ? C.customerBalance(d, r.id, 'all') : C.supplierBalance(d, r.id, 'all'));
     openModal({
       title: editRec ? 'Edit payment' : isC ? 'Receive payment from client' : 'Pay supplier', submit: 'Save payment',
-      body: `<div class="field"><label>${isC ? 'Client' : 'Supplier'}</label><select name="pid" required>${opts(list.map(r => ({ value: r.id, label: label(r) })), presetId || '', 'Choose…')}</select></div>
+      body: `<div class="grid2"><div class="field"><label>${isC ? 'Receipt no.' : 'Payment no.'}</label><input class="auto" readonly tabindex="-1" value="${esc(editRec ? editRec.no : C.nextNo(d, isC ? 'customerPayments' : 'supplierPayments', own()))}"></div><div></div></div>
+        <div class="field"><label>${isC ? 'Client' : 'Supplier'}</label><select name="pid" required>${opts(list.map(r => ({ value: r.id, label: label(r) })), presetId || '', 'Choose…')}</select></div>
         <div class="grid3"><div class="field"><label>Amount (Rs)</label><input type="number" step="any" min="0" name="amount" value="${editRec ? editRec.amount : presetAmount || ''}" required></div>
         <div class="field"><label>Date</label><input type="date" name="date" value="${editRec ? editRec.date : C.today()}" required></div>
         <div class="field"><label>Method</label><select name="method" required>${opts(C.PAY_METHODS, editRec ? editRec.method : 'Cash')}</select></div></div>
@@ -887,7 +940,7 @@
           editRec[isC ? 'customerId' : 'supplierId'] = fd.pid;
           C.stamp(editRec); commit('Payment updated'); return;
         }
-        const rec = { id: C.uid(), shopId: own(), date: fd.date, amount: amt, method: fd.method, notes: fd.notes };
+        const rec = { id: C.uid(), shopId: own(), no: C.nextNo(d, isC ? 'customerPayments' : 'supplierPayments', own()), date: fd.date, amount: amt, method: fd.method, notes: fd.notes };
         rec[isC ? 'customerId' : 'supplierId'] = fd.pid;
         d[isC ? 'customerPayments' : 'supplierPayments'].push(C.stamp(rec));
         commit('Payment saved');
@@ -910,14 +963,14 @@
     const list = byDateDesc(C.live(D().expenses).filter(e => C.inShop(e, S.shop) && C.inRange(e, p.from || C.monthStart(), p.to || C.today())));
     const byCat = {};
     list.forEach(e => { byCat[e.category] = (byCat[e.category] || 0) + C.num(e.amount); });
-    const rows = list.map(e => `<tr class="click" data-act="viewExpense" data-id="${e.id}"><td class="muted">${fmtDate(e.date)}</td><td>${esc(e.category)} ${shopTag(e)}</td><td>${esc(e.notes || '')}</td><td class="num">${M(e.amount)}</td>
+    const rows = list.map(e => `<tr class="click" data-act="viewExpense" data-id="${e.id}"><td><b>${esc(e.no || '')}</b></td><td class="muted">${fmtDate(e.date)}</td><td>${esc(e.category)} ${shopTag(e)}</td><td>${esc(e.notes || '')}</td><td class="num">${M(e.amount)}</td>
       <td class="num">${e.shopId === own() ? `<button class="ghost small" data-act="editExpense" data-id="${e.id}" title="Edit">${I('edit', 15)}</button><button class="ghost small danger" data-act="delExpense" data-id="${e.id}" title="Delete">${I('trash', 15)}</button>` : ''}</td></tr>`).join('');
     const catItems = Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, value: v }));
     const tot = C.sum(list, e => e.amount);
     return `<div class="kpis">${kpi({ label: 'Shop expenses', value: M(tot), icon: 'wallet', tone: 'amber', sub: list.length + ' entries in this period' })}
       ${kpi({ label: 'Biggest cost', value: catItems[0] ? esc(catItems[0].label) : '—', icon: 'tag', tone: 'blue', sub: catItems[0] ? M(catItems[0].value) + ' · ' + Math.round(catItems[0].value / tot * 100) + '%' : '' })}</div>
       <div class="two-col" style="grid-template-columns:2fr 1fr"><div class="panel"><div class="panel-head"><div class="toolbar">${rangeBar('e')}</div><button class="primary" data-act="newExpense">${I('plus', 16)} Add expense</button></div>
-      ${rows ? `<table><thead><tr><th>Date</th><th>Category</th><th>Notes</th><th class="num">Amount</th><th></th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="3">Total</td><td class="num">${M(C.sum(list, e => e.amount))}</td><td></td></tr></tfoot></table>` : empty('No expenses in this period.', 'wallet')}</div>
+      ${rows ? `<table><thead><tr><th>No.</th><th>Date</th><th>Category</th><th>Notes</th><th class="num">Amount</th><th></th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td colspan="4">Total</td><td class="num">${M(C.sum(list, e => e.amount))}</td><td></td></tr></tfoot></table>` : empty('No expenses in this period.', 'wallet')}</div>
       <div class="panel"><div class="panel-head"><h3>By category</h3></div>${catItems.length ? `<div class="panel-body">${Viz.hbars(catItems, { fmt: C.moneyShort, color: Viz.SERIES[1] })}</div>` : empty('No expenses', 'wallet')}</div></div>`;
   }
   function expenseForm(e, coll, cats) {
@@ -925,7 +978,8 @@
     const personal = coll === 'personalExpenses';
     openModal({
       title: (e.id ? 'Edit ' : 'Add ') + (personal ? 'personal expense' : 'shop expense'), submit: 'Save',
-      body: `<div class="grid3"><div class="field"><label>Date</label><input type="date" name="date" value="${e.date || C.today()}" required></div>
+      body: `${personal ? '' : `<div class="grid2"><div class="field"><label>Expense no.</label><input class="auto" readonly tabindex="-1" value="${esc(e.no || C.nextNo(D(), 'expenses', own()))}"></div><div></div></div>`}
+        <div class="grid3"><div class="field"><label>Date</label><input type="date" name="date" value="${e.date || C.today()}" required></div>
         <div class="field"><label>Category</label><select name="category" required>${opts(cats, e.category)}</select></div>
         <div class="field"><label>Amount (Rs)</label><input type="number" step="any" min="0" name="amount" value="${esc(e.amount || '')}" required></div></div>
         <div class="field"><label>Notes</label><input name="notes" value="${esc(e.notes)}"></div>`,
@@ -933,7 +987,7 @@
         if (C.num(fd.amount) <= 0) return 'Enter an amount.';
         const r = e.id ? C.byId(D()[coll], e.id) : { id: C.uid() };
         Object.assign(r, { date: fd.date, category: fd.category, amount: C.num(fd.amount), notes: fd.notes });
-        if (!personal && !e.id) r.shopId = own();
+        if (!personal && !e.id) { r.shopId = own(); r.no = C.nextNo(D(), 'expenses', own()); }
         C.stamp(r);
         if (!e.id) D()[coll].push(r);
         commit('Expense saved');
@@ -1097,56 +1151,65 @@
   function viewSettings() {
     const d = D(), s = d.settings;
     const counts = `${C.live(d.products).length} products · ${C.live(d.customers).length} clients · ${C.live(d.sales).length} sales · ${C.live(d.purchases).length} purchases`;
-    const shops = d.shops.map(x => `<tr><td>${esc(x.name)}</td><td>${x.id === s.shopId ? '<span class="badge green">This laptop</span>' : '<span class="badge grey">Imported</span>'}</td>
+    const shops = d.shops.map(x => `<tr><td>${esc(x.name)}</td><td>${x.id === s.shopId ? '<span class="pill st-good">This computer</span>' : '<span class="pill">Imported</span>'}</td>
       <td class="num">${C.live(d.sales).filter(r => r.shopId === x.id).length}</td></tr>`).join('');
-    return `<div class="two-col">
+    const hours = Array.from({ length: 13 }, (_, i) => i + 11).map(h => ({ value: h, label: (h > 12 ? h - 12 : h) + ':00 ' + (h >= 12 ? 'PM' : 'AM') }));
+    let perm = 'unsupported'; try { perm = window.Notification ? Notification.permission : 'unsupported'; } catch (e) { /* ignore */ }
+    const lb = s.lastBackupAt;
+    return `<div class="grid-3">
+      <div class="panel span2"><div class="panel-head"><h3>${I('cloud', 16)} Backup</h3>${lb ? `<span class="pill st-good">${I('check', 12)} Last backup ${new Date(lb).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</span>` : '<span class="pill st-bad">No backup yet</span>'}</div><div class="panel-body">
+        <div class="backup-hero"><div><b>Back up at the end of every day</b><p class="hint">Saves everything in one Excel file: sales, stock, clients, payments, expenses and the Owner's Section. Save it in your <b>Google Drive</b> folder so it is safe in the cloud. The same file restores everything on any computer.</p></div>
+          <button class="primary big" data-act="backupNow">${I('cloud', 18)} Backup now</button></div>
+        <div class="two-col" style="margin-top:16px"><div class="subcard"><h4 class="sec">Restore or add from a file</h4>
+          <label class="inline radio"><input type="radio" name="imode" value="replace" checked> <span><b>Restore</b> — replace everything on this computer with the backup (new or repaired computer).</span></label>
+          <label class="inline radio"><input type="radio" name="imode" value="merge"> <span><b>Add</b> — keep this computer's data and add another shop's records, to see all shops together.</span></label>
+          <button data-act="importData">${I('upload', 16)} Choose backup file (.xlsx)…</button></div>
+        <div class="subcard"><h4 class="sec">Copy for another computer</h4><p class="hint">Same Excel file, for sending to another shop by USB, email or WhatsApp.</p>
+          <label class="inline radio"><input type="checkbox" id="incPriv"> <span>Include the Owner's Section (investments, personal expenses)</span></label>
+          <button data-act="exportData">${I('download', 16)} Save copy (.xlsx)</button></div></div>
+        ${d.shops.length > 1 ? `<h4 class="sec" style="margin-top:16px">Shops on this computer</h4><div class="table-wrap"><table><thead><tr><th>Shop</th><th></th><th class="num">Sales</th></tr></thead><tbody>${shops}</tbody></table></div>` : ''}
+      </div></div>
+      <div class="panel"><div class="panel-head"><h3>${I('bell', 16)} Notifications</h3></div><div class="panel-body"><form id="notifForm">
+        <div class="field"><label>Alert me when a client's udhaar is more than (Rs)</label><input type="number" min="0" step="1000" name="udhaarLimit" value="${esc(s.udhaarLimit)}" required></div>
+        <div class="field"><label>Remind me to back up every day at</label><select name="backupHour" required>${opts(hours, s.backupHour)}</select></div>
+        <div class="field"><label>Warn about expiry this many days before</label><input type="number" min="1" name="expiryWarnDays" value="${esc(s.expiryWarnDays)}" required></div>
+        <p class="hint">Low-stock alerts use each product's reorder level.</p>
+        <button class="primary">Save</button></form>
+        <div class="subcard" style="margin-top:14px"><b>Pop-up alerts</b><p class="hint">${perm === 'granted' ? 'On — alerts also pop up on your screen.' : perm === 'denied' ? 'Blocked in this browser’s settings.' : perm === 'unsupported' ? 'Not available here. The bell at the top still shows every alert.' : 'Show alerts as pop-ups on your screen too.'}</p>
+          ${perm === 'default' ? `<button data-act="allowPopups">${I('bell', 15)} Turn on pop-ups</button>` : ''}</div></div></div>
+    </div>
+    <div class="grid-3">
       <div class="panel"><div class="panel-head"><h3>Shop details</h3></div><div class="panel-body"><form id="setForm">
         <div class="field"><label>Shop name (shown on receipts)</label><input name="shopName" value="${esc(s.shopName)}" required></div>
         <div class="field"><label>Owner name</label><input name="ownerName" value="${esc(s.ownerName)}"></div>
-        <div class="field"><label>Warn me about expiry this many days before</label><input type="number" min="1" name="expiryWarnDays" value="${esc(s.expiryWarnDays)}"></div>
         <button class="primary">Save details</button></form></div></div>
-      <div class="panel"><div class="panel-head"><h3>Owner's PIN</h3></div><div class="panel-body">
-        <p class="hint">Locks the Owner's Section (investments and personal expenses). ${s.pinHash ? 'A PIN is set.' : 'No PIN set yet.'}</p>
-        <button data-act="setPin">${s.pinHash ? 'Change PIN' : 'Set PIN'}</button> ${s.pinHash ? '<button class="danger" data-act="removePin">Remove PIN</button>' : ''}
-        <p class="hint" style="margin-top:12px">The PIN keeps casual users out. It does not encrypt the data file.</p></div></div></div>
-
-      <div class="panel"><div class="panel-head"><h3>Move or combine data between laptops</h3></div><div class="panel-body">
-        <div class="two-col"><div>
-          <h4 style="margin-top:0">1. Export from this laptop</h4>
-          <p class="hint">Saves one data file. Send it by USB, email or WhatsApp to the other laptop.</p>
-          <label class="inline" style="font-weight:400"><input type="checkbox" id="incPriv" style="width:auto"> Include Owner's Section (investments, personal expenses)</label>
-          <button class="primary" data-act="exportData" style="margin-top:10px">Export data file</button></div>
-        <div>
-          <h4 style="margin-top:0">2. Import on the other laptop</h4>
-          <label class="inline" style="font-weight:400;margin-bottom:6px"><input type="radio" name="imode" value="merge" checked style="width:auto"> <span><b>Add to this laptop</b> — keeps this laptop's data and adds the other shop's records. Use this to see all shops together.</span></label>
-          <label class="inline" style="font-weight:400"><input type="radio" name="imode" value="replace" style="width:auto"> <span><b>Replace this laptop's data</b> — makes this laptop an exact copy. Use this when moving to a new laptop.</span></label>
-          <button data-act="importData" style="margin-top:10px">Choose data file…</button></div></div>
-        ${d.shops.length > 1 ? `<h4>Shops on this laptop</h4><table><thead><tr><th>Shop</th><th></th><th class="num">Sales</th></tr></thead><tbody>${shops}</tbody></table>` : ''}
-      </div></div>
-
-      <div class="two-col">
-      <div class="panel"><div class="panel-head"><h3>Backups</h3></div><div class="panel-body">
-        <p class="hint">The app saves automatically after every change and keeps a daily backup copy for the last 30 days.</p>
-        <p class="hint">Also export a data file to a USB drive or Google Drive once a week, so your records are safe if this laptop is lost or broken.</p>
-        <div class="toolbar"><button data-act="openBackups">Open backups folder</button></div>
-        <p class="hint" style="margin-top:10px">Data file: <code>${esc(S.info.dataPath || '')}</code></p></div></div>
-      <div class="panel"><div class="panel-head"><h3>Export to Excel</h3></div><div class="panel-body"><div class="toolbar">
-        <button data-act="exportStock">Stock</button><button data-act="exportUdhaar">Clients' udhaar</button><button data-act="exportSales">Sales (this month)</button><button data-act="exportExpenses">Expenses (all)</button></div>
-        <p class="hint" style="margin-top:10px">Files are saved as .csv, which opens in Excel.</p></div></div></div>
-
-      <div class="panel"><div class="panel-head"><h3>About</h3></div><div class="panel-body"><p class="hint">${counts}</p>
-        <p class="hint">Zarai Shop Manager ${esc(S.info.version || '')} · ${esc(S.info.platform || '')}</p>
-        ${C.live(d.sales).length === 0 && C.live(d.products).length === 0 ? '<button data-act="loadDemo">Load demo data to try the app</button>' : ''}
-        <button class="danger" data-act="resetAll">Delete all data on this laptop…</button></div></div>`;
+      <div class="panel"><div class="panel-head"><h3>${I('download', 16)} Excel reports</h3></div><div class="panel-body"><div class="toolbar">
+        <button data-act="exportStock">Stock</button><button data-act="exportUdhaar">Clients & udhaar</button><button data-act="exportSales">Sales (this month)</button><button data-act="exportExpenses">Expenses (this month)</button><button data-act="exportPurchases">Purchases (this month)</button></div>
+        <p class="hint" style="margin-top:10px">Saved as .xlsx files that open in Excel.</p></div></div>
+      <div class="panel"><div class="panel-head"><h3>${I('lock', 16)} Owner's PIN</h3></div><div class="panel-body">
+        <p class="hint">Locks the Owner's Section. ${s.pinHash ? 'A PIN is set.' : 'No PIN set yet.'}</p>
+        <div class="toolbar"><button data-act="setPin">${s.pinHash ? 'Change PIN' : 'Set PIN'}</button> ${s.pinHash ? '<button class="danger" data-act="removePin">Remove PIN</button>' : ''}</div></div></div>
+    </div>
+    <div class="panel"><div class="panel-head"><h3>About</h3><div class="toolbar">${S.info.platform !== 'browser' ? '<button class="ghost" data-act="openBackups">Open automatic backups folder</button>' : ''}
+      ${C.live(d.sales).length === 0 && C.live(d.products).length === 0 ? '<button data-act="loadDemo">Load demo data</button>' : ''}<button class="danger" data-act="resetAll">Delete all data on this computer…</button></div></div>
+      <div class="panel-body"><p class="hint">${counts} · Zarai Shop Manager ${esc(S.info.version || '')} · ${esc(S.info.platform || '')}</p></div></div>`;
   }
   function afterSettings(v) {
     v.querySelector('#setForm').onsubmit = e => {
       e.preventDefault();
       const fd = Object.fromEntries(new FormData(e.target).entries());
       const s = D().settings;
-      s.shopName = fd.shopName.trim() || s.shopName; s.ownerName = fd.ownerName; s.expiryWarnDays = Math.max(1, parseInt(fd.expiryWarnDays, 10) || 60);
+      s.shopName = fd.shopName.trim() || s.shopName; s.ownerName = fd.ownerName;
       const me = D().shops.find(x => x.id === s.shopId); if (me) me.name = s.shopName;
       commit('Details saved');
+    };
+    v.querySelector('#notifForm').onsubmit = e => {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(e.target).entries());
+      const s = D().settings;
+      s.udhaarLimit = Math.max(0, C.num(fd.udhaarLimit)); s.backupHour = parseInt(fd.backupHour, 10) || 18;
+      s.expiryWarnDays = Math.max(1, parseInt(fd.expiryWarnDays, 10) || 60);
+      commit('Notification settings saved');
     };
   }
   function pinForm() {
@@ -1166,60 +1229,126 @@
       }
     });
   }
-  async function doExport() {
-    const inc = document.getElementById('incPriv') && document.getElementById('incPriv').checked;
-    const out = C.exportData(D(), inc);
-    const safe = D().settings.shopName.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'shop';
-    const r = await api.exportFile(JSON.stringify(out, null, 1), `${safe}-data-${C.today()}.zarai.json`);
-    if (r && r.ok) toast('Data exported' + (inc ? ' (with Owner\'s Section)' : ''));
+  // ---------- Excel workbooks (backup, transfer, reports) ----------
+  const r2 = n => C.round2(C.num(n));
+  function sheetFor(kind, d, shop, from, to) {
+    const inR = r => C.inShop(r, shop) && C.inRange(r, from, to);
+    switch (kind) {
+      case 'sales': return { name: 'Sales', money: [5, 6, 7], rows: [['Bill no.', 'Date', 'Client', 'Client type', 'Items', 'Total', 'Paid', 'Udhaar', 'Status', 'Shop']].concat(
+        byDateDesc(C.live(d.sales).filter(inR)).map(s => { const c = C.byId(d.customers, s.customerId); return [s.invoiceNo, s.date, custName(s.customerId), c ? c.type : 'Walk-in', (s.items || []).length, r2(s.total), r2(s.paid), r2(s.total - s.paid), STATUS[C.saleStatus(s)][0], C.shopName(d, s.shopId)]; })) };
+      case 'saleItems': { const rows = [['Bill no.', 'Date', 'Client', 'Product', 'Batch', 'Expiry', 'Qty', 'Rate', 'Amount', 'Cost', 'Profit']]; const bm = {}; C.batches(d, 'all').forEach(b => { bm[b.id] = b; });
+        byDateDesc(C.live(d.sales).filter(inR)).forEach(s => (s.items || []).forEach(it => { const b = bm[it.batchId] || {}; rows.push([s.invoiceNo, s.date, custName(s.customerId), prodName(it.productId), b.batchNo || '', b.expiry || '', r2(it.qty), r2(it.unitPrice), r2(it.qty * it.unitPrice), r2(it.qty * it.unitCost), r2(it.qty * (it.unitPrice - it.unitCost))]); }));
+        return { name: 'Sale items', money: [7, 8, 9, 10], rows }; }
+      case 'clients': return { name: 'Clients', money: [4], rows: [['Client', 'Type', 'Phone', 'Village / area', 'Udhaar balance', 'Last payment']].concat(
+        sortedLive(d.customers, 'name').map(c => [c.name, c.type, c.phone || '', c.village || '', r2(C.customerBalance(d, c.id, shop)), C.customerLastPayment(d, c.id)])) };
+      case 'stock': return { name: 'Stock', money: [5, 6], rows: [['Product', 'Category', 'Unit', 'In stock', 'Sellable', 'Sale price', 'Value at cost', 'Next expiry', 'Status']].concat(
+        C.stockSummary(d, shop).sort((a, b) => a.product.name.localeCompare(b.product.name)).map(s => [s.product.name, s.product.category, s.product.unit, r2(s.qty), r2(s.sellable), r2(s.product.salePrice), r2(s.value), s.nextExpiry, [s.expired ? 'Expired stock' : '', s.expiring ? 'Expiring' : '', s.low ? 'Low' : ''].filter(Boolean).join(', ')])) };
+      case 'batches': return { name: 'Stock batches', money: [5], rows: [['Product', 'Batch', 'Received', 'Expiry', 'Qty left', 'Cost per unit', 'Shop']].concat(
+        C.batches(d, shop).filter(b => b.qty > 0).map(b => [prodName(b.productId), b.batchNo, b.date, b.expiry, r2(b.qty), r2(b.unitCost), C.shopName(d, b.shopId)])) };
+      case 'purchases': return { name: 'Purchases', money: [4, 5, 6], rows: [['Purchase no.', 'Date', 'Supplier', 'Supplier invoice', 'Total', 'Paid', 'Still owed', 'Type', 'Shop']].concat(
+        byDateDesc(C.live(d.purchases).filter(inR)).map(x => [x.no, x.date, x.kind === 'opening' ? 'Opening stock' : supName(x.supplierId), x.invoiceNo || '', r2(x.total), r2(x.paid), r2(x.total - x.paid), x.kind === 'opening' ? 'Opening stock' : 'Purchase', C.shopName(d, x.shopId)])) };
+      case 'payments': return { name: 'Payments', money: [5], rows: [['No.', 'Date', 'Type', 'Client / supplier', 'Method', 'Amount', 'Notes']].concat(
+        byDateDesc(C.live(d.customerPayments).filter(inR).map(p => ({ p, t: 'Received from client', w: custName(p.customerId) })).concat(C.live(d.supplierPayments).filter(inR).map(p => ({ p, t: 'Paid to supplier', w: supName(p.supplierId) }))).map(x => Object.assign({ date: x.p.date }, x)))
+          .map(x => [x.p.no, x.p.date, x.t, x.w, x.p.method || 'Cash', r2(x.p.amount), x.p.notes || ''])) };
+      case 'expenses': return { name: 'Shop expenses', money: [3], rows: [['Expense no.', 'Date', 'Category', 'Amount', 'Notes', 'Shop']].concat(
+        byDateDesc(C.live(d.expenses).filter(inR)).map(e => [e.no, e.date, e.category, r2(e.amount), e.notes || '', C.shopName(d, e.shopId)])) };
+      case 'suppliers': return { name: 'Suppliers', money: [2], rows: [['Supplier', 'Phone', 'You owe']].concat(sortedLive(d.suppliers, 'name').map(s => [s.name, s.phone || '', r2(C.supplierBalance(d, s.id, shop))])) };
+      case 'investments': { const iv = C.investmentSummary(d); return { name: 'Investments', money: [3, 4, 5, 6], rows: [['Investment', 'Type', 'My share %', 'Money put in', 'Returns', 'Taken out', 'Net']].concat(iv.rows.map(x => [x.inv.name, x.inv.type, C.num(x.inv.ownershipPct), r2(x.invested), r2(x.returns), r2(x.withdrawn), r2(x.net)])) }; }
+      case 'personal': return { name: 'Personal expenses', money: [2], rows: [['Date', 'Category', 'Amount', 'Notes']].concat(byDateDesc(C.live(d.personalExpenses).filter(e => C.inRange(e, from, to))).map(e => [e.date, e.category, r2(e.amount), e.notes || ''])) };
+      case 'summary': { const m = C.report(d, shop, C.monthStart(), C.today()), db = C.dashboard(d, shop);
+        return { name: 'Summary', money: [1], rows: [['Zarai Shop Manager', ''], ['Shop', d.settings.shopName], ['Saved on', new Date().toLocaleString('en-GB')], ['', ''],
+          ['Sales this month', r2(m.revenue)], ['Net profit this month', r2(m.netProfit)], ['Udhaar to collect', r2(db.udhaarTotal)], ['Owed to suppliers', r2(db.payableTotal)], ['Stock value (cost)', r2(db.stockValue)],
+          ['Clients', C.live(d.customers).length], ['Products', C.live(d.products).length], ['', ''], ['To restore', 'Open Zarai Shop Manager → Data & Settings → Restore, and choose this file.']] }; }
+    }
   }
-  async function doImport() {
-    const mode = (document.querySelector('input[name=imode]:checked') || {}).value || 'merge';
-    const r = await api.importFile();
+  function workbook(d, includePrivate) {
+    const kinds = ['summary', 'sales', 'saleItems', 'clients', 'stock', 'batches', 'purchases', 'payments', 'expenses', 'suppliers'].concat(includePrivate ? ['investments', 'personal'] : []);
+    const sheets = kinds.map(k => sheetFor(k, d, 'all', null, null));
+    const json = JSON.stringify(C.exportData(d, includePrivate));
+    const chunks = []; for (let i = 0; i < json.length; i += 30000) chunks.push([json.slice(i, i + 30000)]);
+    sheets.push({ name: '_backup', hidden: true, header: false, rows: [['ZARAI_BACKUP_V1']].concat(chunks) });
+    return XLSX.write(sheets);
+  }
+  const fileSafe = s => String(s).replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'shop';
+  const stampNow = () => { const n = new Date(), p = v => String(v).padStart(2, '0'); return `${C.today()}-${p(n.getHours())}${p(n.getMinutes())}`; };
+  async function doBackup() {
+    const d = D();
+    const name = `Zarai-backup-${fileSafe(d.settings.shopName)}-${stampNow()}.xlsx`;
+    const r = await api.saveBinary(name, workbook(d, true), { backup: true });
+    if (!r || !r.ok) return;
+    d.settings.lastBackupAt = new Date().toISOString();
+    commit('Backup saved: ' + (r.path || name));
+  }
+  async function doExport() {
+    const inc = !!(document.getElementById('incPriv') && document.getElementById('incPriv').checked);
+    const name = `Zarai-transfer-${fileSafe(D().settings.shopName)}-${stampNow()}.xlsx`;
+    const r = await api.saveBinary(name, workbook(D(), inc));
+    if (r && r.ok) toast('Saved ' + (r.path || name) + (inc ? ' (with Owner\'s Section)' : ''));
+  }
+  async function exportXlsx(kind) {
+    const d = D(), from = S.params.from || C.monthStart(), to = S.params.to || C.today();
+    const ranged = ['sales', 'saleItems', 'purchases', 'payments', 'expenses'].includes(kind);
+    const sheets = kind === 'sales' ? [sheetFor('sales', d, S.shop, from, to), sheetFor('saleItems', d, S.shop, from, to)] : [sheetFor(kind, d, S.shop, ranged ? from : null, ranged ? to : null)];
+    const name = `${fileSafe(sheets[0].name)}${ranged ? `-${from}-to-${to}` : ''}-${C.today()}.xlsx`;
+    const r = await api.saveBinary(name, XLSX.write(sheets));
+    if (r && r.ok) toast('Saved ' + (r.path || name));
+  }
+  async function readBackupFile(r) {
+    const b = new Uint8Array(r.bytes);
+    if (b[0] === 0x50 && b[1] === 0x4B) {
+      const wb = await XLSX.read(b);
+      const rows = wb.sheets._backup;
+      if (!rows || String(rows[0] && rows[0][0]) !== 'ZARAI_BACKUP_V1') throw new Error('This Excel file is not a Zarai Shop Manager backup.');
+      return JSON.parse(rows.slice(1).map(x => x[0] || '').join(''));
+    }
+    return JSON.parse(new TextDecoder().decode(b));
+  }
+  async function doImport(forceMode) {
+    const mode = forceMode || (document.querySelector('input[name=imode]:checked') || {}).value || 'merge';
+    const r = await api.openFile();
     if (!r || !r.ok) return;
     let obj;
-    try { obj = JSON.parse(r.text); } catch (e) { return toast('This file could not be read.', true); }
+    try { obj = await readBackupFile(r); } catch (e) { return toast(e.message && e.message.includes('Zarai') ? e.message : 'This file could not be read.', true); }
     const bad = C.validateImport(obj);
     if (bad) return toast(bad, true);
     const info = obj.exportInfo;
-    const desc = `<p>File from <b>${esc(info.fromShopName)}</b>, exported ${fmtDate(info.exportedAt.slice(0, 10))}${info.includesPrivate ? ', including the Owner\'s Section' : ''}.</p>`;
+    const desc = `<p>Backup of <b>${esc(info.fromShopName)}</b>, saved ${fmtDate(C.today(new Date(info.exportedAt)))} at ${new Date(info.exportedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}${info.includesPrivate ? ', including the Owner\'s Section' : ''}.</p>`;
     if (mode === 'replace') {
-      confirmBox('Replace all data on this laptop?', desc + '<p><b>Everything on this laptop will be replaced</b> by this file. A backup of the current data is kept in the backups folder.</p>', 'Replace data', async () => {
+      confirmBox('Restore this backup?', desc + '<p><b>Everything on this computer will be replaced</b> by this backup.</p>', 'Restore', async () => {
         await api.backupNow('before-replace');
-        S.data = C.replaceData(D(), obj); S.shop = own(); commit('Data replaced from file');
+        S.data = C.replaceData(D(), obj); S.shop = own(); commit('Backup restored');
       });
     } else {
-      confirmBox('Add data from another laptop?', desc + '<p>Records will be added to this laptop. Records that already exist are updated if the file has a newer version. Nothing is deleted.</p>', 'Add data', async () => {
+      confirmBox('Add data from this file?', desc + '<p>Records are added to this computer. Records that already exist are updated if the file has a newer version. Nothing is deleted.</p>', 'Add data', async () => {
         await api.backupNow('before-import');
         const res = C.mergeData(D(), obj); S.data = res.data;
         commit(`Imported: ${res.counts.added} new, ${res.counts.updated} updated`);
       });
     }
   }
-  async function exportCsv(kind) {
-    const d = D();
-    let rows, cols, name;
-    if (kind === 'stock') {
-      rows = C.stockSummary(d, S.shop); name = 'stock';
-      cols = [{ label: 'Product', get: r => r.product.name }, { label: 'Category', get: r => r.product.category }, { label: 'Unit', get: r => r.product.unit },
-        { label: 'In stock', get: r => r.qty }, { label: 'Sellable', get: r => r.sellable }, { label: 'Sale price', get: r => r.product.salePrice },
-        { label: 'Value at cost', get: r => r.value }, { label: 'Next expiry', get: r => r.nextExpiry }];
-    } else if (kind === 'udhaar') {
-      rows = sortedLive(d.customers, 'name').map(c => ({ c, bal: C.customerBalance(d, c.id, S.shop), last: C.customerLastPayment(d, c.id) })); name = 'clients-udhaar';
-      cols = [{ label: 'Client', get: r => r.c.name }, { label: 'Type', get: r => r.c.type }, { label: 'Village', get: r => r.c.village }, { label: 'Phone', get: r => r.c.phone }, { label: 'Last payment', get: r => r.last }, { label: 'Balance', get: r => r.bal }];
-    } else if (kind === 'sales') {
-      const from = S.params.from || C.monthStart(), to = S.params.to || C.today();
-      rows = []; name = `sales-${from}-to-${to}`;
-      C.live(d.sales).filter(s => C.inShop(s, S.shop) && C.inRange(s, from, to)).forEach(s => (s.items || []).forEach(it => rows.push({ s, it })));
-      cols = [{ label: 'Date', get: r => r.s.date }, { label: 'Bill', get: r => r.s.invoiceNo }, { label: 'Shop', get: r => C.shopName(d, r.s.shopId) }, { label: 'Client', get: r => custName(r.s.customerId) },
-        { label: 'Product', get: r => prodName(r.it.productId) }, { label: 'Qty', get: r => r.it.qty }, { label: 'Rate', get: r => r.it.unitPrice },
-        { label: 'Amount', get: r => C.round2(r.it.qty * r.it.unitPrice) }, { label: 'Cost', get: r => C.round2(r.it.qty * r.it.unitCost) }];
-    } else {
-      rows = byDateDesc(C.live(d.expenses).filter(e => C.inShop(e, S.shop))); name = 'shop-expenses';
-      cols = [{ label: 'Date', get: 'date' }, { label: 'Shop', get: r => C.shopName(d, r.shopId) }, { label: 'Category', get: 'category' }, { label: 'Amount', get: 'amount' }, { label: 'Notes', get: 'notes' }];
+
+  // ---------- notifications ----------
+  let seenAlerts = null;
+  function activeAlerts() { const d = D(), t = C.today(); return C.alerts(d).filter(a => d.settings.dismissed[a.id] !== t); }
+  const ALERT_IC = { stock: 'box', expiry: 'clock', udhaar: 'users', backup: 'cloud' };
+  function bellPanel() {
+    const list = activeAlerts();
+    return `<div class="bell-panel" id="bellPanel"><div class="bp-head"><b>Notifications</b><button class="ghost small" data-act="go" data-view="settings">${I('sliders', 14)} Settings</button></div>
+      ${list.length ? `<div class="bp-list">${list.map(a => `<div class="bp-item" data-act="alertGo" data-id="${esc(a.id)}"><span class="li-ic ${a.level}">${I(ALERT_IC[a.type], 16)}</span><div><b>${esc(a.title)}</b><div class="hint">${esc(a.text)}</div></div>
+        <button class="ghost small" data-act="dismissAlert" data-id="${esc(a.id)}" title="Hide until tomorrow">${I('x', 14)}</button></div>`).join('')}</div>` : `<div class="empty">${I('check', 26)}<div>You're all caught up</div></div>`}</div>`;
+  }
+  function checkAlerts(fromTimer) {
+    const list = activeAlerts();
+    const ids = new Set(list.map(a => a.id));
+    if (seenAlerts === null) { if (list.length) toast(list.length + ' notification' + (list.length === 1 ? '' : 's') + ' need your attention — see the bell'); }
+    else if (fromTimer) {
+      const fresh = list.filter(a => !seenAlerts.has(a.id));
+      if (fresh.length) {
+        toast(fresh[0].title);
+        try { if (window.Notification && Notification.permission === 'granted') fresh.slice(0, 3).forEach(a => new Notification(a.title, { body: a.text })); } catch (e) { /* not available here */ }
+      }
     }
-    const r = await api.saveCsv(`${name}-${C.today()}.csv`, C.toCSV(rows, cols));
-    if (r && r.ok) toast('Saved ' + (r.path || 'file'));
+    seenAlerts = ids;
   }
 
   // ---------- record windows (click a row) ----------
@@ -1231,7 +1360,7 @@
     openModal({
       title: (personal ? 'Personal expense' : 'Shop expense'),
       body: `<div class="rec-hero"><div class="rec-amt">${M(e.amount)}</div><span class="pill">${esc(e.category)}</span></div>
-        ${kv([['Date', fmtDate(e.date)], ['Category', esc(e.category)], !personal ? ['Shop', esc(C.shopName(D(), e.shopId))] : null, ['Notes', esc(e.notes || '—')]])}`,
+        ${kv([e.no ? ['Expense no.', esc(e.no)] : null, ['Date', fmtDate(e.date)], ['Category', esc(e.category)], !personal ? ['Shop', esc(C.shopName(D(), e.shopId))] : null, ['Notes', esc(e.notes || '—')]])}`,
       extraFoot: mine ? `<button type="button" class="danger" id="del">${I('trash', 15)} Delete</button><button type="button" class="primary" id="edit">${I('edit', 15)} Edit</button>` : '',
       onOpen(form) {
         if (!mine) return;
@@ -1246,7 +1375,7 @@
     openModal({
       title: isC ? 'Payment received' : 'Payment to supplier',
       body: `<div class="rec-hero"><div class="rec-amt ok">${M(p.amount)}</div><span class="pill">${esc(p.method || 'Cash')}</span></div>
-        ${kv([[isC ? 'From client' : 'To supplier', esc(who)], ['Date', fmtDate(p.date)], ['Method', esc(p.method || 'Cash')], ['Shop', esc(C.shopName(D(), p.shopId))], ['Notes', esc(p.notes || '—')]])}`,
+        ${kv([[isC ? 'Receipt no.' : 'Payment no.', esc(p.no || '—')], [isC ? 'From client' : 'To supplier', esc(who)], ['Date', fmtDate(p.date)], ['Method', esc(p.method || 'Cash')], ['Shop', esc(C.shopName(D(), p.shopId))], ['Notes', esc(p.notes || '—')]])}`,
       extraFoot: mine ? `<button type="button" class="danger" id="del">${I('trash', 15)} Delete</button><button type="button" class="primary" id="edit">${I('edit', 15)} Edit</button>` : '',
       onOpen(form) {
         if (!mine) return;
@@ -1293,7 +1422,7 @@
         <div class="field"><label>How do you want to start?</label>
           <label class="inline" style="font-weight:400"><input type="radio" name="start" value="empty" checked style="width:auto"> Start with an empty shop</label>
           <label class="inline" style="font-weight:400"><input type="radio" name="start" value="demo" style="width:auto"> Load demo data to explore first (you can delete it later)</label>
-          <label class="inline" style="font-weight:400"><input type="radio" name="start" value="import" style="width:auto"> I have a data file from another laptop</label></div>`,
+          <label class="inline" style="font-weight:400"><input type="radio" name="start" value="import" style="width:auto"> I have a backup file (.xlsx) to restore</label></div>`,
       cancel: 'Later',
       onSubmit(fd) {
         const s = D().settings;
@@ -1301,7 +1430,7 @@
         D().shops.find(x => x.id === s.shopId).name = s.shopName;
         if (fd.start === 'demo') Demo.build(D());
         commit('Welcome!');
-        if (fd.start === 'import') setTimeout(() => nav('settings'), 50);
+        if (fd.start === 'import') setTimeout(() => { nav('settings'); doImport('replace'); }, 80);
       }
     });
   }
@@ -1343,9 +1472,17 @@
     setPin: () => pinForm(),
     removePin: () => openModal({ title: 'Remove PIN', submit: 'Remove', body: '<div class="field"><label>Current PIN</label><input type="password" name="old" required></div>',
       async onSubmit(fd) { if (await sha(fd.old) !== D().settings.pinHash) return 'Wrong PIN.'; D().settings.pinHash = ''; commit('PIN removed'); } }),
-    exportData: () => doExport(), importData: () => doImport(),
+    exportData: () => doExport(), importData: () => doImport(), backupNow: () => doBackup(),
+    toggleBell: () => { S.bellOpen = !S.bellOpen; render(); },
+    dismissAlert: el => { D().settings.dismissed[el.dataset.id] = C.today(); save(); render(); },
+    alertGo: el => {
+      const a = C.alerts(D()).find(x => x.id === el.dataset.id); S.bellOpen = false; render(); if (!a) return;
+      if (a.type === 'backup') doBackup(); else if (a.type === 'udhaar') partyModal('customer', a.ref); else openProduct(a.ref);
+    },
+    allowPopups: async () => { try { await Notification.requestPermission(); } catch (e) { /* ignore */ } render(); },
+    exportPurchases: () => exportXlsx('purchases'),
     openBackups: async () => { const r = await api.openBackups(); if (!r || !r.ok) toast('Backups folder is only available in the desktop app.', true); },
-    exportStock: () => exportCsv('stock'), exportUdhaar: () => exportCsv('udhaar'), exportSales: () => exportCsv('sales'), exportExpenses: () => exportCsv('expenses'),
+    exportStock: () => exportXlsx('stock'), exportUdhaar: () => exportXlsx('clients'), exportSales: () => exportXlsx('sales'), exportExpenses: () => exportXlsx('expenses'),
     loadDemo: () => { Demo.build(D()); commit('Demo data loaded'); },
     resetAll: () => openModal({ title: 'Delete all data on this laptop', submit: 'Delete everything',
       body: '<p>This removes every record on this laptop. Export a data file first if you might need it. A backup copy is still kept in the backups folder.</p><div class="field"><label>Type DELETE to confirm</label><input name="c" required></div>',
@@ -1353,6 +1490,7 @@
   };
 
   document.addEventListener('click', e => {
+    if (S.bellOpen && !e.target.closest('.bell-wrap')) { S.bellOpen = false; render(); }
     const n = e.target.closest('#nav a');
     if (n) { nav(n.dataset.view); return; }
     const el = e.target.closest('[data-act]');
@@ -1361,7 +1499,7 @@
   document.addEventListener('keydown', e => {
     if ((e.key === 'n' || e.key === 'N') && !e.metaKey && !e.ctrlKey && document.getElementById('modal').classList.contains('hidden') && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && S.view !== 'owner') { e.preventDefault(); newSale(); }
   });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.getElementById('modal').classList.contains('hidden')) closeModal(); });
+  document.addEventListener('keydown', e => { const m = document.getElementById('modal'); if (e.key === 'Escape' && !m.classList.contains('hidden')) (m._tryClose || closeModal)(); });
 
   const VIEWS = {
     dashboard: viewDashboard, sales: viewSales, purchases: viewPurchases, stock: viewStock, customers: viewCustomers,
@@ -1385,7 +1523,10 @@
     render();
     if (!S.data.settings.setupDone) firstRun();
     if (!data) save();
+    setTimeout(() => checkAlerts(false), 1200);
+    setInterval(() => { if (!S.bellOpen && document.getElementById('modal').classList.contains('hidden')) renderTopOnly(); checkAlerts(true); }, 60000);
   }
+  function renderTopOnly() { const v = document.getElementById('view'), st = v.scrollTop; render(); v.scrollTop = st; }
   window.ZaraiApp = { state: S, nav, render }; // for testing
   start();
 })();
