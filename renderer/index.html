@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Zarai Shop Manager</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo">🌱</div>
+      <div>
+        <div class="brand-name" id="brandShop">Zarai Shop</div>
+        <div class="brand-sub">Shop Manager</div>
+      </div>
+    </div>
+    <nav id="nav">
+      <a data-view="dashboard"><span>🏠</span>Dashboard</a>
+      <a data-view="sales"><span>🧾</span>Sales</a>
+      <a data-view="purchases"><span>📦</span>Purchases</a>
+      <a data-view="stock"><span>🗃️</span>Stock & Products</a>
+      <a data-view="customers"><span>👨‍🌾</span>Farmers (Udhaar)</a>
+      <a data-view="suppliers"><span>🚚</span>Suppliers</a>
+      <a data-view="expenses"><span>💸</span>Shop Expenses</a>
+      <a data-view="reports"><span>📊</span>Reports</a>
+      <div class="nav-sep"></div>
+      <a data-view="owner"><span>🔒</span>Owner's Section</a>
+      <a data-view="settings"><span>⚙️</span>Data & Settings</a>
+    </nav>
+    <div class="sidebar-foot" id="footInfo"></div>
+  </aside>
+  <main>
+    <header class="topbar">
+      <h1 id="title">Dashboard</h1>
+      <div class="top-right" id="topRight"></div>
+    </header>
+    <div id="banner"></div>
+    <section id="view"></section>
+  </main>
+  <div id="modal" class="modal-wrap hidden"></div>
+  <div id="toast" class="toast hidden"></div>
+  <div id="printArea" class="print-area"></div>
+
+  <script src="core.js"></script>
+  <script src="demo.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

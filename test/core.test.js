@@ -1,0 +1,177 @@
+// Run: node test/core.test.js
+const assert = require('assert');
+const C = require('../renderer/core.js');
+const Demo = require('../renderer/demo.js');
+
+let passed = 0;
+function t(name, fn) { fn(); passed++; console.log('ok -', name); }
+
+const asOf = '2026-12-13';
+
+t('empty data has all collections', () => {
+  const d = C.emptyData('Shop A');
+  C.ALL_COLLECTIONS.forEach(c => assert.ok(Array.isArray(d[c])));
+  assert.strictEqual(d.shops.length, 1);
+});
+
+// Build a tiny scenario by hand
+const d = C.emptyData('Shop A');
+const shop = d.settings.shopId;
+const prod = { id: 'p1', name: 'Test', category: 'Insecticide', unit: 'Bottle', salePrice: 100, reorderLevel: 5 };
+d.products.push(prod);
+d.customers.push({ id: 'c1', name: 'Farmer', openingBalance: 500 });
+d.suppliers.push({ id: 's1', name: 'Supplier', openingBalance: 1000 });
+d.purchases.push({ id: 'pu1', shopId: shop, date: '2026-12-01', supplierId: 's1', total: 1300, paid: 300,
+  items: [
+    { id: 'b-late', productId: 'p1', batchNo: 'L', expiry: '2027-06-01', qty: 10, unitCost: 60 },
+    { id: 'b-soon', productId: 'p1', batchNo: 'S', expiry: '2027-01-10', qty: 5, unitCost: 50 },
+    { id: 'b-dead', productId: 'p1', batchNo: 'D', expiry: '2026-12-01', qty: 4, unitCost: 40 }
+  ] });
+
+t('batches compute quantities', () => {
+  const bs = C.batches(d, shop);
+  assert.strictEqual(bs.length, 3);
+  assert.strictEqual(bs.find(b => b.id === 'b-late').qty, 10);
+});
+
+t('FEFO allocation uses earliest unexpired batch first and skips expired', () => {
+  const a = C.allocate(d, shop, 'p1', 7, asOf);
+  assert.ok(a.ok);
+  assert.deepStrictEqual(a.parts.map(p => [p.batchId, p.qty]), [['b-soon', 5], ['b-late', 2]]);
+});
+
+t('allocation refuses more than sellable stock', () => {
+  const a = C.allocate(d, shop, 'p1', 16, asOf);
+  assert.ok(!a.ok);
+  assert.strictEqual(a.available, 15);
+});
+
+t('pending items in the same sale are respected', () => {
+  const a = C.allocate(d, shop, 'p1', 3, asOf, [{ batchId: 'b-soon', qty: 4 }]);
+  assert.deepStrictEqual(a.parts.map(p => [p.batchId, p.qty]), [['b-soon', 1], ['b-late', 2]]);
+});
+
+// record a sale on credit
+const alloc = C.allocate(d, shop, 'p1', 7, asOf).parts;
+d.sales.push({ id: 'sa1', shopId: shop, date: asOf, customerId: 'c1', discount: 0, total: 700, paid: 200,
+  items: alloc.map(p => ({ productId: 'p1', batchId: p.batchId, qty: p.qty, unitPrice: 100, unitCost: p.unitCost })) });
+d.customerPayments.push({ id: 'cp1', shopId: shop, date: asOf, customerId: 'c1', amount: 100 });
+d.supplierPayments.push({ id: 'sp1', shopId: shop, date: asOf, supplierId: 's1', amount: 400 });
+d.expenses.push({ id: 'e1', shopId: shop, date: asOf, category: 'Rent', amount: 50 });
+d.adjustments.push({ id: 'a1', shopId: shop, date: asOf, batchId: 'b-dead', qty: -4, reason: 'Expired' });
+
+t('stock after sale and write-off', () => {
+  const s = C.stockSummary(d, shop, asOf)[0];
+  assert.strictEqual(s.qty, 8);       // 10-2 late, 0 soon, 0 dead
+  assert.strictEqual(s.sellable, 8);
+  assert.strictEqual(s.expired, false);
+});
+
+t('customer balance = opening + credit - payments', () => {
+  assert.strictEqual(C.customerBalance(d, 'c1', shop), 500 + 500 - 100);
+});
+
+t('supplier balance = opening + unpaid purchase - payments', () => {
+  assert.strictEqual(C.supplierBalance(d, 's1', shop), 1000 + 1000 - 400);
+});
+
+t('report profit', () => {
+  const r = C.report(d, shop, asOf, asOf);
+  assert.strictEqual(r.revenue, 700);
+  assert.strictEqual(r.cogs, 5 * 50 + 2 * 60);
+  assert.strictEqual(r.writeOffs, 160);
+  assert.strictEqual(r.netProfit, 700 - 370 - 160 - 50);
+  assert.strictEqual(r.cashIn, 300);
+});
+
+t('voiding a sale returns the stock', () => {
+  const copy = JSON.parse(JSON.stringify(d));
+  copy.sales[0].deleted = true;
+  assert.strictEqual(C.stockSummary(copy, shop, asOf)[0].sellable, 15);
+});
+
+t('export without private data strips it', () => {
+  const x = C.emptyData('X');
+  x.investments.push({ id: 'i1', name: 'Secret' });
+  x.settings.pinHash = 'abc';
+  const out = C.exportData(x, false);
+  assert.strictEqual(out.investments.length, 0);
+  assert.strictEqual(out.settings.pinHash, '');
+  assert.strictEqual(x.investments.length, 1, 'original untouched');
+});
+
+t('merge: data from shop B is added and kept separate', () => {
+  const A = Demo.build(C.emptyData('Shop A'), asOf);
+  const B = Demo.build(C.emptyData('Shop B'), asOf);
+  const res = C.mergeData(A, C.exportData(B, false));
+  const m = res.data;
+  assert.strictEqual(m.shops.length, 2);
+  assert.strictEqual(m.settings.shopId, A.settings.shopId, 'keeps own identity');
+  assert.strictEqual(m.sales.length, A.sales.length + B.sales.length);
+  assert.strictEqual(m.investments.length, A.investments.length, 'private not imported');
+  const rA = C.report(m, A.settings.shopId, null, null).revenue;
+  const rAll = C.report(m, 'all', null, null).revenue;
+  assert.strictEqual(rA, C.report(A, 'all', null, null).revenue);
+  assert.strictEqual(rAll, C.round2(rA + C.report(B, 'all', null, null).revenue));
+});
+
+t('merge matches same-named products and farmers instead of duplicating', () => {
+  const A = Demo.build(C.emptyData('Shop A'), asOf);
+  const B = Demo.build(C.emptyData('Shop B'), asOf);
+  const m = C.mergeData(A, C.exportData(B, false));
+  assert.strictEqual(C.live(m.data.products).length, C.live(A.products).length);
+  assert.strictEqual(C.live(m.data.customers).length, C.live(A.customers).length);
+  assert.strictEqual(C.live(m.data.suppliers).length, 1);
+  // every sale item points at a product that exists
+  m.data.sales.forEach(s => s.items.forEach(i => assert.ok(C.byId(m.data.products, i.productId))));
+  // B's stock is counted against A's product ids, per shop
+  const stB = C.stockSummary(m.data, B.settings.shopId, asOf);
+  const stBorig = C.stockSummary(B, B.settings.shopId, asOf);
+  assert.strictEqual(C.sum(stB, s => s.qty), C.sum(stBorig, s => s.qty));
+  // balances survive the remap
+  const tot = C.sum(C.live(m.data.customers), c => C.customerBalance(m.data, c.id, 'all'));
+  const exp = C.round2(C.sum(C.live(A.customers), c => C.customerBalance(A, c.id, 'all')) + C.sum(C.live(B.customers), c => C.customerBalance(B, c.id, 'all')));
+  assert.strictEqual(tot, exp);
+});
+
+t('merge again is idempotent; newer edits win', () => {
+  const A = Demo.build(C.emptyData('Shop A'), asOf);
+  const B = Demo.build(C.emptyData('Shop B'), asOf);
+  let m = C.mergeData(A, C.exportData(B, false)).data;
+  const n = m.sales.length;
+  B.expenses[0].amount = 99999; B.expenses[0].updatedAt = '2999-01-01T00:00:00Z';
+  const res = C.mergeData(m, C.exportData(B, false));
+  assert.strictEqual(res.data.sales.length, n);
+  assert.strictEqual(res.counts.added, 0);
+  assert.strictEqual(res.counts.updated, 1);
+  assert.strictEqual(res.data.expenses.find(e => e.id === B.expenses[0].id).amount, 99999);
+});
+
+t('replace keeps local private data when file has none', () => {
+  const A = Demo.build(C.emptyData('Shop A'), asOf);
+  const B = Demo.build(C.emptyData('Shop B'), asOf);
+  A.settings.pinHash = 'pin';
+  const r = C.replaceData(A, C.exportData(B, false));
+  assert.strictEqual(r.settings.shopId, B.settings.shopId);
+  assert.strictEqual(r.investments.length, A.investments.length);
+  assert.strictEqual(r.settings.pinHash, 'pin');
+});
+
+t('demo data builds a sensible dashboard', () => {
+  const A = Demo.build(C.emptyData('Shop A'), asOf);
+  const db = C.dashboard(A, A.settings.shopId, asOf);
+  assert.ok(db.today.revenue > 0);
+  assert.ok(db.udhaarTotal > 0);
+  assert.ok(db.expired.length === 1, 'boron batch expired');
+  assert.ok(db.expiring.length >= 1, 'glyphosate expiring');
+  const inv = C.investmentSummary(A);
+  assert.strictEqual(inv.invested, 4000000);
+});
+
+t('CSV escapes commas and quotes', () => {
+  const csv = C.toCSV([{ a: 'x,y', b: 'say "hi"' }], [{ label: 'A', get: 'a' }, { label: 'B', get: 'b' }]);
+  assert.ok(csv.includes('"x,y"'));
+  assert.ok(csv.includes('"say ""hi"""'));
+});
+
+console.log(`\n${passed} tests passed`);
