@@ -23,7 +23,7 @@
   const EXPENSE_CATEGORIES = ['Rent', 'Salaries', 'Electricity', 'Transport', 'Repairs', 'Mobile & Internet', 'Tea & Food', 'Other'];
   const PERSONAL_CATEGORIES = ['Household', 'Education', 'Medical', 'Travel', 'Family', 'Charity', 'Other'];
   const INVESTMENT_TYPES = ['Business', 'Property', 'Land / Agriculture', 'Partnership', 'Savings', 'Other'];
-  const PAY_METHODS = ['Cash', 'Bank', 'JazzCash', 'EasyPaisa', 'Cheque'];
+  const PAY_METHODS = ['Cash', 'Kisan Card', 'Bank', 'JazzCash', 'EasyPaisa', 'Cheque'];
   const CLIENT_TYPES = ['Farmer', 'Dealer', 'Company', 'Other'];
   // Automatic, read-only serial numbers (per shop)
   const NUMBERING = {
@@ -266,13 +266,17 @@
       byProduct[k].cost = round2(byProduct[k].cost + num(it.qty) * num(it.unitCost));
     }));
     const cashIn = round2(sum(sales, s => s.paid) + sum(custPay, p => p.amount));
+    // Money received, split by how it was paid (sales paid at the counter + udhaar payments)
+    const byMethod = {};
+    sales.forEach(s => { if (num(s.paid) > 0) { const m = s.payMethod || 'Cash'; byMethod[m] = round2((byMethod[m] || 0) + num(s.paid)); } });
+    custPay.forEach(p => { const m = p.method || 'Cash'; byMethod[m] = round2((byMethod[m] || 0) + num(p.amount)); });
     const cashOut = round2(sum(purchases, p => p.paid) + sum(supPay, p => p.amount) + expenseTotal);
     return {
       salesCount: sales.length, revenue, cogs, grossProfit: round2(revenue - cogs), writeOffs,
       expenseTotal, expensesByCategory: byCat,
       netProfit: round2(revenue - cogs - writeOffs - expenseTotal),
       purchasesTotal: sum(purchases, p => p.total), creditGiven: round2(sum(sales, s => num(s.total) - num(s.paid))),
-      collected: sum(custPay, p => p.amount), cashIn, cashOut, netCash: round2(cashIn - cashOut),
+      collected: sum(custPay, p => p.amount), cashIn, cashOut, netCash: round2(cashIn - cashOut), receivedByMethod: byMethod,
       topProducts: Object.values(byProduct).sort((a, b) => b.revenue - a.revenue)
     };
   }

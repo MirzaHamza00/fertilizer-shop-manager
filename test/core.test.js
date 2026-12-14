@@ -209,4 +209,14 @@ t('alerts: low stock, udhaar limit and backup reminder', () => {
   assert.ok(!C.alerts(A, new Date(asOf + 'T10:00:00')).some(a => a.type === 'backup'), 'not before backup hour');
 });
 
+t('money received is split by payment method (Kisan Card etc.)', () => {
+  const A = C.emptyData('A'); const sh = A.settings.shopId;
+  A.sales.push({ id: 's1', shopId: sh, date: asOf, total: 1000, paid: 1000, payMethod: 'Kisan Card', items: [] },
+               { id: 's2', shopId: sh, date: asOf, total: 500, paid: 200, items: [] });
+  A.customerPayments.push({ id: 'p1', shopId: sh, date: asOf, customerId: 'c', amount: 300, method: 'Kisan Card' });
+  const r = C.report(A, sh, asOf, asOf);
+  assert.deepStrictEqual(r.receivedByMethod, { 'Kisan Card': 1300, Cash: 200 });
+  assert.ok(C.PAY_METHODS.includes('Kisan Card'));
+});
+
 console.log(`\n${passed} tests passed`);

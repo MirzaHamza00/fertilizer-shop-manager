@@ -452,3 +452,7 @@ label.radio input { margin-top: 3px; }
 .modal:not(.wide):not(.xl) .grid4 { grid-template-columns: 1fr 1fr; }
 /* Top bar (and its notification list) always sits above page content */
 .topbar { position: relative; z-index: 30; }
+/* Payment method chips on a sale */
+.methods { display: flex; flex-wrap: wrap; gap: 6px; }
+.mth { padding: 6px 10px; font-size: 12.5px; border-radius: 99px; background: #fff; }
+.mth.on { background: var(--brand-50); border-color: var(--brand); color: var(--brand-600); }

@@ -56,7 +56,8 @@
       if (!items.length) return;
       const total = C.sum(items, i => i.qty * i.unitPrice);
       const paid = ci === null ? total : Math.round(total * paidShare);
-      mk('sales', { shopId: shop, date, invoiceNo: 'S-' + (d.sales.length + 1001), customerId: ci === null ? '' : farmers[ci].id, items, discount: 0, total, paid, notes: '' });
+      const pm = paid > 0 ? ['Cash', 'Cash', 'Cash', 'Kisan Card', 'Kisan Card', 'JazzCash', 'Bank'][Math.floor(rnd() * 7)] : '';
+      mk('sales', { shopId: shop, date, invoiceNo: 'S-' + (d.sales.length + 1001), customerId: ci === null ? '' : farmers[ci].id, items, discount: 0, total, paid, payMethod: pm, payRef: pm === 'Kisan Card' ? 'KC-' + Math.floor(100000 + rnd() * 899999) : '', notes: '' });
     };
     for (let n = -170; n <= 0; n += 1) {
       const perDay = rnd() < 0.15 ? 0 : 1 + Math.floor(rnd() * 3);

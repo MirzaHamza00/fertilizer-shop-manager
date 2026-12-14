@@ -318,6 +318,7 @@
     const inPeriod = C.live(D().sales).filter(s => C.inShop(s, S.shop) && C.inRange(s, from, to));
     const list = byDateDesc(inPeriod)
       .filter(s => tab === 'all' || (tab === 'paid' ? C.saleStatus(s) === 'paid' : C.saleStatus(s) !== 'paid'))
+      .filter(s => !p.method || (C.num(s.paid) > 0 && (s.payMethod || 'Cash') === p.method))
       .filter(s => !q || custName(s.customerId).toLowerCase().includes(q) || String(s.invoiceNo).toLowerCase().includes(q));
     const total = C.sum(inPeriod, s => s.total), paid = C.sum(inPeriod, s => s.paid), due = C.round2(total - paid);
     const nUdh = inPeriod.filter(s => C.saleStatus(s) !== 'paid').length;
@@ -325,7 +326,7 @@
       const dueS = C.round2(s.total - s.paid), c = C.byId(D().customers, s.customerId);
       return `<tr class="click" data-act="viewSale" data-id="${s.id}"><td class="muted">${fmtDate(s.date)}</td><td><b>${esc(s.invoiceNo)}</b> ${shopTag(s)}</td>
         <td><div class="who">${s.customerId ? avatar(custName(s.customerId)) : `<span class="avatar walk">${I('users', 14)}</span>`}<div><div>${esc(custName(s.customerId))}</div>${c ? `<div class="hint">${esc(c.type || '')}</div>` : ''}</div></div></td>
-        <td class="num">${M(s.total)}</td><td class="num">${M(s.paid)}</td><td class="num ${dueS > 0 ? 'neg' : 'muted'}">${dueS > 0 ? M(dueS) : '—'}</td><td>${statusPill(s)}</td>
+        <td class="num">${M(s.total)}</td><td class="num">${M(s.paid)}${C.num(s.paid) > 0 ? `<div class="hint">${esc(s.payMethod || 'Cash')}</div>` : ''}</td><td class="num ${dueS > 0 ? 'neg' : 'muted'}">${dueS > 0 ? M(dueS) : '—'}</td><td>${statusPill(s)}</td>
         <td class="num actions"><button class="ghost small" data-act="viewSale" data-id="${s.id}" title="View / print">${I('eye', 15)}</button>
         ${dueS > 0 && s.customerId ? `<button class="ghost small" data-act="collect" data-id="${s.id}" title="Collect payment">${I('coins', 15)}</button>` : ''}
         ${s.shopId === own() ? `<button class="ghost small danger" data-act="voidSale" data-id="${s.id}" title="Cancel sale">${I('trash', 15)}</button>` : ''}</td></tr>`;
@@ -337,7 +338,7 @@
         ${kpi({ label: 'Received', value: M(paid), icon: 'coins', tone: 'green', sub: total ? Math.round(paid / total * 100) + '% of sales' : '' })}
         ${kpi({ label: 'Given on udhaar', value: M(due), icon: 'clock', tone: 'amber', sub: nUdh + ' bills not fully paid' })}
       </div>
-      <div class="panel"><div class="panel-head"><div class="segs">${tabs}</div><div class="toolbar">${rangeBar('s')}
+      <div class="panel"><div class="panel-head"><div class="segs">${tabs}</div><div class="toolbar"><select id="smeth" title="Paid by">${opts(C.PAY_METHODS, p.method || '', 'All payment methods')}</select>${rangeBar('s')}
         <div class="search">${I('search', 16)}<input id="sq" placeholder="Client or bill no." value="${esc(p.q || '')}"></div></div></div>
       ${rows ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Bill</th><th>Client</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Udhaar</th><th>Status</th><th></th></tr></thead>
       <tbody>${rows}</tbody><tfoot><tr><td colspan="3">${list.length} sale(s)</td><td class="num">${M(C.sum(list, s => s.total))}</td><td class="num">${M(C.sum(list, s => s.paid))}</td><td class="num">${M(C.sum(list, s => s.total - s.paid))}</td><td colspan="2"></td></tr></tfoot></table></div>`
@@ -345,6 +346,7 @@
   }
   function afterSales(v) {
     bindRange(v, 's');
+    v.querySelector('#smeth').onchange = e => { S.params.method = e.target.value; render(); };
     const sq = v.querySelector('#sq');
     sq.oninput = () => { S.params.q = sq.value; clearTimeout(sq._t); sq._t = setTimeout(() => { render(); const n = document.getElementById('sq'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300); };
   }
@@ -378,6 +380,9 @@
         <div class="sum-total"><span>Total</span><b id="tot">Rs 0</b></div>
         <div class="field"><label>Amount received now</label><input type="number" step="any" min="0" name="paid" value="${editing ? C.num(editing.paid) : 0}" class="paid-input" required></div>
         <div class="quick"><button type="button" class="ghost small" id="payFull">Full amount</button><button type="button" class="ghost small" id="payNone">Nothing (udhaar)</button></div>
+        <div id="payBox"><div class="field"><label>Paid by</label><div class="methods" id="methods">${C.PAY_METHODS.map(m => `<button type="button" class="mth ${(editing ? editing.payMethod || 'Cash' : 'Cash') === m ? 'on' : ''}" data-m="${m}">${esc(m)}</button>`).join('')}</div>
+          <input type="hidden" name="payMethod" value="${esc(editing ? editing.payMethod || 'Cash' : 'Cash')}"></div>
+          <div class="field" id="refField"><label id="refLabel">Reference / transaction no.</label><input name="payRef" placeholder="Optional" value="${esc(editing ? editing.payRef || '' : '')}"></div></div>
         <div id="status" class="sale-status"></div>
         <div id="after" class="hint"></div>
       </aside></div>`;
@@ -484,7 +489,7 @@
           const who = st.mode === 'walk' ? 'Walk-in' : 'client';
           if (!tot) box.innerHTML = '';
           else if (paid > tot + 0.001) box.innerHTML = `<div class="st bad">${I('alert', 18)}<div><b>Received is more than the total</b><span>Check the amount.</span></div></div>`;
-          else if (due <= 0.009) box.innerHTML = `<div class="st good">${I('check', 18)}<div><b>Fully paid</b><span>Complete cash sale.</span></div></div>`;
+          else if (due <= 0.009) box.innerHTML = `<div class="st good">${I('check', 18)}<div><b>Fully paid</b><span>Nothing goes to udhaar.</span></div></div>`;
           else if (st.mode === 'walk') box.innerHTML = `<div class="st bad">${I('alert', 18)}<div><b>${M(due)} not paid</b><span>A walk-in must pay in full. Choose <b>Existing client</b> or <b>New client</b> to put ${M(due)} on udhaar.</span></div></div>`;
           else if (!named()) box.innerHTML = `<div class="st warn">${I('alert', 18)}<div><b>${M(due)} goes to udhaar</b><span>Choose the ${who} first.</span></div></div>`;
           else if (paid > 0.009) box.innerHTML = `<div class="st warn">${I('clock', 18)}<div><b>Partly paid — ${M(due)} goes to udhaar</b><span>${M(paid)} received now.</span></div></div>`;
@@ -498,6 +503,16 @@
           form._total = tot;
         };
         form._recalc = recalc;
+        const syncPay = () => {
+          const m = form.payMethod.value, paidNow = C.num(form.paid.value) > 0.009;
+          form.querySelector('#payBox').style.display = paidNow ? '' : 'none';
+          form.querySelector('#refField').style.display = m === 'Cash' ? 'none' : '';
+          form.querySelector('#refLabel').textContent = m === 'Kisan Card' ? 'Kisan Card transaction / slip no.' : m === 'Cheque' ? 'Cheque no.' : 'Reference / transaction no.';
+          form.querySelectorAll('#methods .mth').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+        };
+        form.querySelectorAll('#methods .mth').forEach(b => b.onclick = () => { form.payMethod.value = b.dataset.m; syncPay(); });
+        form.addEventListener('input', syncPay); form.addEventListener('click', () => setTimeout(syncPay, 0));
+        setTimeout(syncPay, 0);
         form.querySelector('#addLine').onclick = () => { addLine(); tb.lastElementChild.querySelector('select').focus(); };
         form.querySelector('#payFull').onclick = () => { paidTouched = true; form.paid.value = form._total || 0; recalc(); };
         form.querySelector('#payNone').onclick = () => { paidTouched = true; form.paid.value = 0; recalc(); };
@@ -543,7 +558,8 @@
           if (ex) customerId = ex.id;
           else { const c = C.stamp({ id: C.uid(), name: st.name.trim(), type: st.type, phone: st.phone, village: st.village, notes: '', openingBalance: 0 }); d.customers.push(c); customerId = c.id; }
         }
-        const fields = { date: fd.date, invoiceNo: editing ? editing.invoiceNo : C.nextNo(d, 'sales', own()), customerId, items, discount, total, paid, notes: fd.notes };
+        const fields = { date: fd.date, invoiceNo: editing ? editing.invoiceNo : C.nextNo(d, 'sales', own()), customerId, items, discount, total, paid,
+          payMethod: paid > 0.009 ? (fd.payMethod || 'Cash') : '', payRef: paid > 0.009 && fd.payMethod !== 'Cash' ? (fd.payRef || '').trim() : '', notes: fd.notes };
         let rec;
         if (editing) { rec = Object.assign(editing, fields); C.stamp(rec); }
         else { rec = C.stamp(Object.assign({ id: C.uid(), shopId: own() }, fields)); d.sales.push(rec); }
@@ -571,7 +587,7 @@
       <div class="line"></div>
       <table>${C.num(s.discount) ? `<tr><td>Discount</td><td class="num">${M(s.discount)}</td></tr>` : ''}
         <tr><td><b>Total</b></td><td class="num"><b>${M(s.total)}</b></td></tr>
-        <tr><td>Paid</td><td class="num">${M(s.paid)}</td></tr>
+        <tr><td>Paid${C.num(s.paid) > 0 ? ' (' + esc(s.payMethod || 'Cash') + ')' : ''}</td><td class="num">${M(s.paid)}</td></tr>${s.payRef ? `<tr><td>Ref.</td><td class="num">${esc(s.payRef)}</td></tr>` : ''}
         <tr><td>On credit</td><td class="num">${M(s.total - s.paid)}</td></tr>
         ${bal !== null ? `<tr><td>Total udhaar now</td><td class="num">${M(bal)}</td></tr>` : ''}</table>
       <div class="line"></div><div style="text-align:center">Thank you</div></div>`;
@@ -930,17 +946,18 @@
         <div class="grid3"><div class="field"><label>Amount (Rs)</label><input type="number" step="any" min="0" name="amount" value="${editRec ? editRec.amount : presetAmount || ''}" required></div>
         <div class="field"><label>Date</label><input type="date" name="date" value="${editRec ? editRec.date : C.today()}" required></div>
         <div class="field"><label>Method</label><select name="method" required>${opts(C.PAY_METHODS, editRec ? editRec.method : 'Cash')}</select></div></div>
+        <div class="field"><label>Reference / transaction no.</label><input name="ref" placeholder="Optional — e.g. Kisan Card slip, cheque or bank transaction no." value="${esc(editRec ? editRec.ref || '' : '')}"></div>
         <div class="field"><label>Notes</label><input name="notes" value="${esc(editRec ? editRec.notes : '')}"></div>`,
       onSubmit(fd) {
         if (!fd.pid) return 'Choose who the payment is ' + (isC ? 'from.' : 'to.');
         const amt = C.num(fd.amount);
         if (amt <= 0) return 'Enter an amount.';
         if (editRec) {
-          Object.assign(editRec, { date: fd.date, amount: amt, method: fd.method, notes: fd.notes });
+          Object.assign(editRec, { date: fd.date, amount: amt, method: fd.method, ref: (fd.ref || '').trim(), notes: fd.notes });
           editRec[isC ? 'customerId' : 'supplierId'] = fd.pid;
           C.stamp(editRec); commit('Payment updated'); return;
         }
-        const rec = { id: C.uid(), shopId: own(), no: C.nextNo(d, isC ? 'customerPayments' : 'supplierPayments', own()), date: fd.date, amount: amt, method: fd.method, notes: fd.notes };
+        const rec = { id: C.uid(), shopId: own(), no: C.nextNo(d, isC ? 'customerPayments' : 'supplierPayments', own()), date: fd.date, amount: amt, method: fd.method, ref: (fd.ref || '').trim(), notes: fd.notes };
         rec[isC ? 'customerId' : 'supplierId'] = fd.pid;
         d[isC ? 'customerPayments' : 'supplierPayments'].push(C.stamp(rec));
         commit('Payment saved');
@@ -1022,6 +1039,7 @@
         ${panel('Profit & loss', `<div class="panel-body pl">${pl}<div class="pl-note hint">Udhaar given ${M(r.creditGiven)} · collected ${M(r.collected)} · purchases ${M(r.purchasesTotal)}</div></div>`)}</div>
       <div class="grid-3">${panel('Best-selling products', top.length ? `<div class="panel-body">${Viz.hbars(top, { fmt: C.moneyShort })}</div>` : empty('No sales in this period.', 'tag'))}
         ${panel('Sales by category', cats.length ? `<div class="panel-body">${Viz.hbars(cats.map(c => ({ label: c.category, value: c.revenue })), { fmt: C.moneyShort, color: Viz.SERIES[2] })}</div>` : empty('No sales in this period.', 'tag'))}
+        ${panel('Money received by payment method', Object.keys(r.receivedByMethod).length ? `<div class="panel-body">${Viz.hbars(Object.entries(r.receivedByMethod).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, value: v })), { fmt: M, color: Viz.SERIES[0] })}<div class="hint" style="margin-top:12px">Sales paid at the counter plus udhaar payments received. Use this to check Kisan Card and bank amounts against your statements.</div></div>` : empty('No money received in this period.', 'coins'))}
         ${panel('Expenses by category', expRows.length ? `<div class="panel-body">${Viz.hbars(expRows, { fmt: C.moneyShort, color: Viz.SERIES[1] })}</div>` : empty('No expenses in this period.', 'wallet'))}</div>`;
   }
 
@@ -1234,8 +1252,8 @@
   function sheetFor(kind, d, shop, from, to) {
     const inR = r => C.inShop(r, shop) && C.inRange(r, from, to);
     switch (kind) {
-      case 'sales': return { name: 'Sales', money: [5, 6, 7], rows: [['Bill no.', 'Date', 'Client', 'Client type', 'Items', 'Total', 'Paid', 'Udhaar', 'Status', 'Shop']].concat(
-        byDateDesc(C.live(d.sales).filter(inR)).map(s => { const c = C.byId(d.customers, s.customerId); return [s.invoiceNo, s.date, custName(s.customerId), c ? c.type : 'Walk-in', (s.items || []).length, r2(s.total), r2(s.paid), r2(s.total - s.paid), STATUS[C.saleStatus(s)][0], C.shopName(d, s.shopId)]; })) };
+      case 'sales': return { name: 'Sales', money: [5, 6, 7], rows: [['Bill no.', 'Date', 'Client', 'Client type', 'Items', 'Total', 'Paid', 'Udhaar', 'Status', 'Paid by', 'Reference', 'Shop']].concat(
+        byDateDesc(C.live(d.sales).filter(inR)).map(s => { const c = C.byId(d.customers, s.customerId); return [s.invoiceNo, s.date, custName(s.customerId), c ? c.type : 'Walk-in', (s.items || []).length, r2(s.total), r2(s.paid), r2(s.total - s.paid), STATUS[C.saleStatus(s)][0], C.num(s.paid) > 0 ? s.payMethod || 'Cash' : '', s.payRef || '', C.shopName(d, s.shopId)]; })) };
       case 'saleItems': { const rows = [['Bill no.', 'Date', 'Client', 'Product', 'Batch', 'Expiry', 'Qty', 'Rate', 'Amount', 'Cost', 'Profit']]; const bm = {}; C.batches(d, 'all').forEach(b => { bm[b.id] = b; });
         byDateDesc(C.live(d.sales).filter(inR)).forEach(s => (s.items || []).forEach(it => { const b = bm[it.batchId] || {}; rows.push([s.invoiceNo, s.date, custName(s.customerId), prodName(it.productId), b.batchNo || '', b.expiry || '', r2(it.qty), r2(it.unitPrice), r2(it.qty * it.unitPrice), r2(it.qty * it.unitCost), r2(it.qty * (it.unitPrice - it.unitCost))]); }));
         return { name: 'Sale items', money: [7, 8, 9, 10], rows }; }
@@ -1247,9 +1265,9 @@
         C.batches(d, shop).filter(b => b.qty > 0).map(b => [prodName(b.productId), b.batchNo, b.date, b.expiry, r2(b.qty), r2(b.unitCost), C.shopName(d, b.shopId)])) };
       case 'purchases': return { name: 'Purchases', money: [4, 5, 6], rows: [['Purchase no.', 'Date', 'Supplier', 'Supplier invoice', 'Total', 'Paid', 'Still owed', 'Type', 'Shop']].concat(
         byDateDesc(C.live(d.purchases).filter(inR)).map(x => [x.no, x.date, x.kind === 'opening' ? 'Opening stock' : supName(x.supplierId), x.invoiceNo || '', r2(x.total), r2(x.paid), r2(x.total - x.paid), x.kind === 'opening' ? 'Opening stock' : 'Purchase', C.shopName(d, x.shopId)])) };
-      case 'payments': return { name: 'Payments', money: [5], rows: [['No.', 'Date', 'Type', 'Client / supplier', 'Method', 'Amount', 'Notes']].concat(
+      case 'payments': return { name: 'Payments', money: [5], rows: [['No.', 'Date', 'Type', 'Client / supplier', 'Method', 'Amount', 'Reference', 'Notes']].concat(
         byDateDesc(C.live(d.customerPayments).filter(inR).map(p => ({ p, t: 'Received from client', w: custName(p.customerId) })).concat(C.live(d.supplierPayments).filter(inR).map(p => ({ p, t: 'Paid to supplier', w: supName(p.supplierId) }))).map(x => Object.assign({ date: x.p.date }, x)))
-          .map(x => [x.p.no, x.p.date, x.t, x.w, x.p.method || 'Cash', r2(x.p.amount), x.p.notes || ''])) };
+          .map(x => [x.p.no, x.p.date, x.t, x.w, x.p.method || 'Cash', r2(x.p.amount), x.p.ref || '', x.p.notes || ''])) };
       case 'expenses': return { name: 'Shop expenses', money: [3], rows: [['Expense no.', 'Date', 'Category', 'Amount', 'Notes', 'Shop']].concat(
         byDateDesc(C.live(d.expenses).filter(inR)).map(e => [e.no, e.date, e.category, r2(e.amount), e.notes || '', C.shopName(d, e.shopId)])) };
       case 'suppliers': return { name: 'Suppliers', money: [2], rows: [['Supplier', 'Phone', 'You owe']].concat(sortedLive(d.suppliers, 'name').map(s => [s.name, s.phone || '', r2(C.supplierBalance(d, s.id, shop))])) };
@@ -1375,7 +1393,7 @@
     openModal({
       title: isC ? 'Payment received' : 'Payment to supplier',
       body: `<div class="rec-hero"><div class="rec-amt ok">${M(p.amount)}</div><span class="pill">${esc(p.method || 'Cash')}</span></div>
-        ${kv([[isC ? 'Receipt no.' : 'Payment no.', esc(p.no || '—')], [isC ? 'From client' : 'To supplier', esc(who)], ['Date', fmtDate(p.date)], ['Method', esc(p.method || 'Cash')], ['Shop', esc(C.shopName(D(), p.shopId))], ['Notes', esc(p.notes || '—')]])}`,
+        ${kv([[isC ? 'Receipt no.' : 'Payment no.', esc(p.no || '—')], [isC ? 'From client' : 'To supplier', esc(who)], ['Date', fmtDate(p.date)], ['Method', esc(p.method || 'Cash')], p.ref ? ['Reference', esc(p.ref)] : null, ['Shop', esc(C.shopName(D(), p.shopId))], ['Notes', esc(p.notes || '—')]])}`,
       extraFoot: mine ? `<button type="button" class="danger" id="del">${I('trash', 15)} Delete</button><button type="button" class="primary" id="edit">${I('edit', 15)} Edit</button>` : '',
       onOpen(form) {
         if (!mine) return;
