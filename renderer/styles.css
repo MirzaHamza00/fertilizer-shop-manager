@@ -450,3 +450,5 @@ label.radio input { margin-top: 3px; }
 .subcard button { margin-top: 4px; }
 @media (max-width: 1200px) { .grid4 { grid-template-columns: 1fr 1fr; } }
 .modal:not(.wide):not(.xl) .grid4 { grid-template-columns: 1fr 1fr; }
+/* Top bar (and its notification list) always sits above page content */
+.topbar { position: relative; z-index: 30; }
