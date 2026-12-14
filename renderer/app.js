@@ -565,7 +565,6 @@
         else { rec = C.stamp(Object.assign({ id: C.uid(), shopId: own() }, fields)); d.sales.push(rec); }
         commit((editing ? 'Sale updated — ' : 'Sale saved — ') + (C.saleStatus(rec) === 'paid' ? 'fully paid' : M(total - paid) + ' on udhaar'));
         if (form._print) setTimeout(() => printHTML(receiptHTML(rec)), 80);
-        else setTimeout(() => viewSale(rec.id), 50);
       }
     });
   }
