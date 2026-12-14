@@ -456,3 +456,5 @@ label.radio input { margin-top: 3px; }
 .methods { display: flex; flex-wrap: wrap; gap: 6px; }
 .mth { padding: 6px 10px; font-size: 12.5px; border-radius: 99px; background: #fff; }
 .mth.on { background: var(--brand-50); border-color: var(--brand); color: var(--brand-600); }
+/* Paid by is always visible; dimmed while nothing is received */
+#payBox.idle .methods, #payBox.idle #refField { opacity: .55; }

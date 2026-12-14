@@ -505,7 +505,7 @@
         form._recalc = recalc;
         const syncPay = () => {
           const m = form.payMethod.value, paidNow = C.num(form.paid.value) > 0.009;
-          form.querySelector('#payBox').style.display = paidNow ? '' : 'none';
+          form.querySelector('#payBox').classList.toggle('idle', !paidNow);
           form.querySelector('#refField').style.display = m === 'Cash' ? 'none' : '';
           form.querySelector('#refLabel').textContent = m === 'Kisan Card' ? 'Kisan Card transaction / slip no.' : m === 'Cheque' ? 'Cheque no.' : 'Reference / transaction no.';
           form.querySelectorAll('#methods .mth').forEach(b => b.classList.toggle('on', b.dataset.m === m));
