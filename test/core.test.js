@@ -219,4 +219,14 @@ t('money received is split by payment method (Kisan Card etc.)', () => {
   assert.ok(C.PAY_METHODS.includes('Kisan Card'));
 });
 
+t('backup reminder follows Pakistan time (PKT, UTC+5)', () => {
+  const A = Demo.build(C.emptyData('A'), asOf);
+  A.settings.backupHour = 18;
+  A.settings.lastBackupAt = '2026-12-13T15:00:00Z';          // 13 Dec, 20:00 PKT
+  const at = iso => C.alerts(A, new Date(iso)).some(a => a.type === 'backup');
+  assert.strictEqual(at('2026-12-14T12:59:00Z'), false);     // 17:59 PKT
+  assert.strictEqual(at('2026-12-14T13:00:00Z'), true);      // 18:00 PKT
+  assert.strictEqual(C.pkTime(new Date('2026-12-14T19:30:00Z')).date, '2026-12-15'); // 00:30 PKT next day
+});
+
 console.log(`\n${passed} tests passed`);

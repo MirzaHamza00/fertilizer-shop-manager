@@ -385,6 +385,15 @@
     return sg + 'Rs ' + Math.round(a);
   }
 
+  // ---------- Pakistan time ----------
+  const PK_TZ = 'Asia/Karachi';
+  function pkTime(date) {
+    const parts = {};
+    new Intl.DateTimeFormat('en-GB', { timeZone: PK_TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      .formatToParts(date || new Date()).forEach(p => { parts[p.type] = p.value; });
+    return { date: `${parts.year}-${parts.month}-${parts.day}`, hour: +parts.hour, minute: +parts.minute, label: `${parts.hour}:${parts.minute}` };
+  }
+
   // ---------- notifications ----------
   // Returns everything that needs attention now. The app hides items dismissed today.
   function alerts(d, now) {
@@ -404,11 +413,13 @@
       const bal = customerBalance(d, c.id, 'all');
       if (bal > limit) out.push({ id: 'udh:' + c.id, type: 'udhaar', level: 'warn', title: c.name + ' owes ' + money(bal), text: 'Above your udhaar limit of ' + money(limit), ref: c.id });
     });
-    const last = set.lastBackupAt ? today(new Date(set.lastBackupAt)) : '';
+    // Backup reminder runs on Pakistan Standard Time (PKT, UTC+5), whatever the computer's clock zone.
+    const pk = pkTime(now), pkToday = pk.date;
+    const last = set.lastBackupAt ? pkTime(new Date(set.lastBackupAt)).date : '';
     const hasData = live(d.sales).length + live(d.purchases).length > 0;
-    const overdue = hasData && (!last || last < addDays(t, -1));
-    const due = hasData && last < t && now.getHours() >= num(set.backupHour);
-    if (overdue || due) out.push({ id: 'bak:' + t, type: 'backup', level: overdue ? 'bad' : 'info', title: overdue ? (last ? 'No backup since ' + last : 'No backup yet') : 'Time for today\'s backup', text: 'Click Backup and save the file in your Google Drive folder.' });
+    const overdue = hasData && (!last || last < addDays(pkToday, -1));
+    const due = hasData && last < pkToday && pk.hour >= num(set.backupHour);
+    if (overdue || due) out.push({ id: 'bak:' + pkToday, type: 'backup', level: overdue ? 'bad' : 'info', title: overdue ? (last ? 'No backup since ' + last : 'No backup yet') : 'Time for today\'s backup', text: 'Click Backup and save the file in your Google Drive folder.' });
     const order = { bad: 0, warn: 1, info: 2 };
     return out.sort((a, b) => order[a.level] - order[b.level]);
   }
@@ -510,7 +521,7 @@
   return {
     SCHEMA_VERSION, SHOP_COLLECTIONS, MASTER_COLLECTIONS, PRIVATE_COLLECTIONS, ALL_COLLECTIONS,
     PRODUCT_CATEGORIES, UNITS, EXPENSE_CATEGORIES, PERSONAL_CATEGORIES, INVESTMENT_TYPES, PAY_METHODS, CLIENT_TYPES, NUMBERING,
-    nextNo, assignNumbers, alerts,
+    nextNo, assignNumbers, alerts, pkTime,
     uid, today, addDays, monthStart, num, round2, sum, money, qtyFmt, live, inShop, inRange, byId, stamp,
     emptyData, migrate, shopName, batches, batchStatus, stockSummary, allocate,
     customerLedger, customerBalance, customerLastPayment, supplierLedger, supplierBalance,

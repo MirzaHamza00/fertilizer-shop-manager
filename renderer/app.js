@@ -1188,7 +1188,8 @@
       </div></div>
       <div class="panel"><div class="panel-head"><h3>${I('bell', 16)} Notifications</h3></div><div class="panel-body"><form id="notifForm">
         <div class="field"><label>Alert me when a client's udhaar is more than (Rs)</label><input type="number" min="0" step="1000" name="udhaarLimit" value="${esc(s.udhaarLimit)}" required></div>
-        <div class="field"><label>Remind me to back up every day at</label><select name="backupHour" required>${opts(hours, s.backupHour)}</select></div>
+        <div class="field"><label>Remind me to back up every day at (Pakistan time, PKT)</label><select name="backupHour" required>${opts(hours, s.backupHour)}</select>
+          <div class="hint">Time in Pakistan now: ${C.pkTime().label} PKT</div></div>
         <div class="field"><label>Warn about expiry this many days before</label><input type="number" min="1" name="expiryWarnDays" value="${esc(s.expiryWarnDays)}" required></div>
         <p class="hint">Low-stock alerts use each product's reorder level.</p>
         <button class="primary">Save</button></form>
