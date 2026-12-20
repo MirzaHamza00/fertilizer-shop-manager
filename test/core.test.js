@@ -196,17 +196,17 @@ t('opening stock adds stock but is not a purchase or cash out', () => {
 t('alerts: low stock, udhaar limit and backup reminder', () => {
   const A = Demo.build(C.emptyData('A'), asOf);
   A.settings.udhaarLimit = 50000;
-  const at6pm = new Date(asOf + 'T19:00:00');
+  const at6pm = new Date(asOf + 'T19:00:00+05:00');
   const al = C.alerts(A, at6pm);
   assert.ok(al.some(a => a.type === 'udhaar'));
   assert.ok(al.some(a => a.type === 'stock'));
   assert.ok(al.some(a => a.type === 'backup' && a.level === 'bad'), 'never backed up');
-  A.settings.lastBackupAt = new Date(C.addDays(asOf, -1) + 'T20:00:00').toISOString();
+  A.settings.lastBackupAt = new Date(C.addDays(asOf, -1) + 'T20:00:00+05:00').toISOString();
   assert.ok(C.alerts(A, at6pm).some(a => a.type === 'backup' && a.level === 'info'), 'evening reminder after yesterday\'s backup');
-  A.settings.lastBackupAt = new Date(asOf + 'T18:30:00').toISOString();
+  A.settings.lastBackupAt = new Date(asOf + 'T18:30:00+05:00').toISOString();
   assert.ok(!C.alerts(A, at6pm).some(a => a.type === 'backup'), 'already backed up today');
-  A.settings.lastBackupAt = new Date(C.addDays(asOf, -1) + 'T20:00:00').toISOString();
-  assert.ok(!C.alerts(A, new Date(asOf + 'T10:00:00')).some(a => a.type === 'backup'), 'not before backup hour');
+  A.settings.lastBackupAt = new Date(C.addDays(asOf, -1) + 'T20:00:00+05:00').toISOString();
+  assert.ok(!C.alerts(A, new Date(asOf + 'T10:00:00+05:00')).some(a => a.type === 'backup'), 'not before backup hour');
 });
 
 t('money received is split by payment method (Kisan Card etc.)', () => {
