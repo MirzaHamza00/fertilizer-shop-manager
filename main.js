@@ -77,7 +77,59 @@ function saveData(json) {
   writeAtomic(dataFile, json);
 }
 
+// Small settings file for the desktop app (e.g. the folder backups go to).
+function prefsFile() { return path.join(app.getPath('userData'), 'prefs.json'); }
+function readPrefs() { try { return JSON.parse(fs.readFileSync(prefsFile(), 'utf8')); } catch (e) { return {}; } }
+function writePrefs(p) { try { writeAtomic(prefsFile(), JSON.stringify(p, null, 1)); } catch (e) { log('prefs write failed ' + e.message); } }
+function backupFolder() { const f = readPrefs().backupFolder; return f && fs.existsSync(f) ? f : ''; }
+const XLSX_FILTER = [{ name: 'Excel workbook', extensions: ['xlsx'] }];
+
 function registerIpc() {
+  // Save an Excel file. Backups go straight to the remembered folder (e.g. Google Drive) once one is chosen.
+  ipcMain.handle('file:saveBinary', async (_e, name, bytes, opts) => {
+    opts = opts || {};
+    const buf = Buffer.from(bytes);
+    const folder = opts.backup ? backupFolder() : '';
+    if (folder) {
+      const target = path.join(folder, name);
+      fs.writeFileSync(target, buf);
+      return { ok: true, path: target, auto: true };
+    }
+    const r = await dialog.showSaveDialog(win, {
+      title: opts.backup ? 'Save backup — choose your Google Drive folder' : 'Save Excel file',
+      defaultPath: path.join(readPrefs().lastFolder || app.getPath('documents'), name),
+      filters: XLSX_FILTER
+    });
+    if (r.canceled || !r.filePath) return { ok: false };
+    fs.writeFileSync(r.filePath, buf);
+    const p = readPrefs(); p.lastFolder = path.dirname(r.filePath);
+    if (opts.backup) p.backupFolder = path.dirname(r.filePath);
+    writePrefs(p);
+    return { ok: true, path: r.filePath };
+  });
+
+  ipcMain.handle('file:open', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Choose a backup file',
+      defaultPath: backupFolder() || readPrefs().lastFolder || app.getPath('documents'),
+      properties: ['openFile'],
+      filters: [{ name: 'Zarai backup', extensions: ['xlsx', 'json'] }]
+    });
+    if (r.canceled || !r.filePaths.length) return { ok: false };
+    const buf = fs.readFileSync(r.filePaths[0]);
+    return { ok: true, bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.length), path: r.filePaths[0] };
+  });
+
+  ipcMain.handle('backup:folder', async (_e, action) => {
+    const p = readPrefs();
+    if (action === 'choose') {
+      const r = await dialog.showOpenDialog(win, { title: 'Choose the folder for daily backups (e.g. Google Drive)', defaultPath: backupFolder() || app.getPath('home'), properties: ['openDirectory', 'createDirectory'] });
+      if (!r.canceled && r.filePaths.length) { p.backupFolder = r.filePaths[0]; writePrefs(p); }
+    } else if (action === 'clear') { delete p.backupFolder; writePrefs(p); }
+    else if (action === 'open' && backupFolder()) { await shell.openPath(backupFolder()); }
+    return { folder: backupFolder() };
+  });
+
   ipcMain.handle('data:load', () => (fs.existsSync(dataFile) ? fs.readFileSync(dataFile, 'utf8') : null));
 
   ipcMain.handle('data:save', (_e, json) => {

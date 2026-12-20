@@ -10,5 +10,8 @@ contextBridge.exposeInMainWorld('api', {
   importFile: () => ipcRenderer.invoke('file:import'),
   saveCsv: (defaultName, text) => ipcRenderer.invoke('file:csv', defaultName, text),
   info: () => ipcRenderer.invoke('app:info'),
-  openBackups: () => ipcRenderer.invoke('app:openBackups')
+  openBackups: () => ipcRenderer.invoke('app:openBackups'),
+  saveBinary: (name, bytes, opts) => ipcRenderer.invoke('file:saveBinary', name, bytes, opts),
+  openFile: () => ipcRenderer.invoke('file:open'),
+  backupFolder: action => ipcRenderer.invoke('backup:folder', action)
 });

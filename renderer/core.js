@@ -18,7 +18,13 @@
   const PRIVATE_COLLECTIONS = ['investments', 'investmentTxns', 'personalExpenses'];
   const ALL_COLLECTIONS = [...MASTER_COLLECTIONS, ...SHOP_COLLECTIONS, ...PRIVATE_COLLECTIONS];
 
-  const PRODUCT_CATEGORIES = ['Insecticide', 'Herbicide', 'Fungicide', 'Micronutrient', 'Fertilizer', 'Seed', 'Other'];
+  const PRODUCT_CATEGORIES = ['Insecticide', 'Herbicide', 'Fungicide', 'Micronutrient', 'Fertilizer', 'Bio-stimulant / PGR', 'Seed', 'Household', 'Sprayer / Equipment', 'Other'];
+  // Full display name: adds the pack size when the name does not already say it
+  function productLabel(p) {
+    if (!p) return '(deleted product)';
+    const pk = (p.packSize || '').trim();
+    return pk && !p.name.toLowerCase().replace(/\s/g, '').includes(pk.toLowerCase().replace(/\s/g, '')) ? p.name + ' - ' + pk : p.name;
+  }
   const UNITS = ['Bottle', 'Pack', 'Bag', 'Kg', 'Litre', 'Piece', 'Box'];
   const EXPENSE_CATEGORIES = ['Rent', 'Salaries', 'Electricity', 'Transport', 'Repairs', 'Mobile & Internet', 'Tea & Food', 'Other'];
   const PERSONAL_CATEGORIES = ['Household', 'Education', 'Medical', 'Travel', 'Family', 'Charity', 'Other'];
@@ -454,7 +460,7 @@
     // Same product / farmer / supplier created separately on each laptop: match by name, not by id.
     const norm = v => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
     const keyOf = {
-      products: r => norm(r.name),
+      products: r => norm(r.name) + '|' + norm(r.packSize).replace(/\s/g, ''),
       suppliers: r => norm(r.name),
       customers: r => norm(r.name) + '|' + (norm(r.phone).replace(/\D/g, '') || norm(r.village))
     };
@@ -520,7 +526,7 @@
 
   return {
     SCHEMA_VERSION, SHOP_COLLECTIONS, MASTER_COLLECTIONS, PRIVATE_COLLECTIONS, ALL_COLLECTIONS,
-    PRODUCT_CATEGORIES, UNITS, EXPENSE_CATEGORIES, PERSONAL_CATEGORIES, INVESTMENT_TYPES, PAY_METHODS, CLIENT_TYPES, NUMBERING,
+    PRODUCT_CATEGORIES, productLabel, UNITS, EXPENSE_CATEGORIES, PERSONAL_CATEGORIES, INVESTMENT_TYPES, PAY_METHODS, CLIENT_TYPES, NUMBERING,
     nextNo, assignNumbers, alerts, pkTime,
     uid, today, addDays, monthStart, num, round2, sum, money, qtyFmt, live, inShop, inRange, byId, stamp,
     emptyData, migrate, shopName, batches, batchStatus, stockSummary, allocate,

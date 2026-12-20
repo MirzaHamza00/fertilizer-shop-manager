@@ -458,3 +458,8 @@ label.radio input { margin-top: 3px; }
 .mth.on { background: var(--brand-50); border-color: var(--brand); color: var(--brand-600); }
 /* Paid by is always visible; dimmed while nothing is received */
 #payBox.idle .methods, #payBox.idle #refField { opacity: .55; }
+td .sub { font-size: 12px; color: var(--muted); font-weight: 400; margin-top: 2px; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+label.chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; cursor: pointer; }
+label.chk input { width: auto; margin: 0; }
+.folder-row { display: flex; align-items: center; gap: 12px; }
+.folder-row .hint { word-break: break-all; }

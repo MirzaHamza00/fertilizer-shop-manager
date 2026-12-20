@@ -3,6 +3,16 @@
 A free desktop app for an agri-inputs shop (pesticides, fertilizer, micronutrients, seed).
 It runs on **Windows** and **Mac** laptops, works fully **offline**, and keeps each laptop's data in one file on that laptop.
 
+## Download
+
+Latest version, no GitHub account needed: **https://github.com/MirzaHamza00/fertilizer-shop-manager/releases/latest**
+
+- Windows: https://github.com/MirzaHamza00/fertilizer-shop-manager/releases/latest/download/Zarai-Shop-Manager-Windows.zip
+- Mac (Apple chip): https://github.com/MirzaHamza00/fertilizer-shop-manager/releases/latest/download/Zarai-Shop-Manager-Mac-Apple-Silicon.zip
+- Mac (Intel): https://github.com/MirzaHamza00/fertilizer-shop-manager/releases/latest/download/Zarai-Shop-Manager-Mac-Intel.zip
+
+On first start choose **I have a backup file (.xlsx) to restore** and pick your data file.
+
 ## What it does
 
 | Area | What you can do |

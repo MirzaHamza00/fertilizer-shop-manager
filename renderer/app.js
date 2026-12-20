@@ -23,6 +23,7 @@
     },
     async info() { return { version: 'browser', dataPath: 'Browser storage', platform: 'browser' }; },
     async openBackups() { return { ok: false }; },
+    async backupFolder() { return { folder: '', browser: true }; },
     async saveBinary(name, bytes) { download(name, bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); return { ok: true, path: name }; },
     async openFile() {
       return new Promise(res => {
@@ -68,7 +69,7 @@
   const opts = (list, sel, blank) => (blank !== undefined ? `<option value="">${esc(blank)}</option>` : '') +
     list.map(o => { const v = typeof o === 'object' ? o.value : o; const l = typeof o === 'object' ? o.label : o; return `<option value="${esc(v)}"${String(v) === String(sel) ? ' selected' : ''}>${esc(l)}</option>`; }).join('');
   const fmtDate = s => { if (!s) return ''; const [y, m, d] = s.split('-'); return `${d}-${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m - 1]}-${y}`; };
-  const prodName = id => { const p = C.byId(D().products, id); return p ? p.name : '(deleted product)'; };
+  const prodName = id => C.productLabel(C.byId(D().products, id));
   const custName = id => { if (!id) return 'Walk-in customer'; const c = C.byId(D().customers, id); return c ? c.name : '(deleted client)'; };
   const supName = id => { if (!id) return 'Cash purchase'; const s = C.byId(D().suppliers, id); return s ? s.name : '(deleted supplier)'; };
   const sortedLive = (arr, key) => C.live(arr).slice().sort((a, b) => String(a[key] || '').localeCompare(String(b[key] || '')));
@@ -360,7 +361,7 @@
     const stock = {};
     C.stockSummary(d, own()).forEach(s => { stock[s.product.id] = s.sellable; });
     if (editing) (editing.items || []).forEach(it => { stock[it.productId] = C.round2((stock[it.productId] || 0) + C.num(it.qty)); });
-    const prodOpts = products.map(p => ({ value: p.id, label: `${p.name}  ·  ${Q(stock[p.id] || 0)} ${p.unit || ''} in stock` }));
+    const prodOpts = products.slice().sort((a, b) => C.productLabel(a).localeCompare(C.productLabel(b))).map(p => ({ value: p.id, label: `${C.productLabel(p)}  ·  ${Q(stock[p.id] || 0)} ${p.unit || ''} in stock` }));
     const clients = sortedLive(d.customers, 'name');
     const startClient = editing ? editing.customerId : prefCustomer;
     const body = `<div class="sale">
@@ -644,7 +645,7 @@
     const used = {};
     if (editing) C.batches(d, 'all').filter(b => b.purchaseId === editing.id).forEach(b => { if (b.sold > 0 || b.adjusted !== 0) used[b.id] = b; });
     const locked = Object.keys(used).length > 0;
-    const prodOpts = products.map(p => ({ value: p.id, label: p.name + (p.unit ? ' (' + p.unit + ')' : '') }));
+    const prodOpts = products.slice().sort((a, b) => C.productLabel(a).localeCompare(C.productLabel(b))).map(p => ({ value: p.id, label: C.productLabel(p) + (p.company ? '  ·  ' + p.company : '') }));
     const supOpts = [{ value: '', label: 'Cash purchase (no supplier account)' }].concat(sortedLive(d.suppliers, 'name').map(s => ({ value: s.id, label: s.name })));
     const defSup = editing ? editing.supplierId : ((sortedLive(d.suppliers, 'name')[0] || {}).id || '');
     openModal({
@@ -743,11 +744,13 @@
   function viewStock() {
     const d = D(), p = S.params, q = (p.q || '').toLowerCase();
     const list = C.stockSummary(d, S.shop)
-      .filter(s => (!p.cat || s.product.category === p.cat) && (!q || s.product.name.toLowerCase().includes(q)))
-      .sort((a, b) => a.product.name.localeCompare(b.product.name));
+      .filter(s => (!p.cat || s.product.category === p.cat) && (!p.co || (s.product.company || '') === p.co) && (!p.inst || s.qty > 0)
+        && (!q || [s.product.name, s.product.code, s.product.packSize, s.product.composition, s.product.company].join(' ').toLowerCase().includes(q)))
+      .sort((a, b) => C.productLabel(a.product).localeCompare(C.productLabel(b.product)));
+    const companies = [...new Set(C.live(d.products).map(x => x.company).filter(Boolean))].sort();
     const rows = list.map(s => {
       const badges = [s.expired ? `<span class="pill st-bad">${I('alert', 12)}Expired stock</span>` : '', s.expiring ? `<span class="pill st-warn">${I('clock', 12)}Expiring</span>` : '', s.low ? `<span class="pill" style="background:var(--info-bg);color:var(--info)">${I('box', 12)}Low</span>` : '', !s.qty ? '<span class="pill">Out of stock</span>' : ''].join(' ');
-      return `<tr class="click" data-act="openProduct" data-id="${s.product.id}"><td><b>${esc(s.product.name)}</b></td><td>${esc(s.product.category)}</td>
+      return `<tr class="click" data-act="openProduct" data-id="${s.product.id}"><td><b>${esc(C.productLabel(s.product))}</b>${s.product.composition || s.product.company ? `<div class="sub">${esc([s.product.composition, s.product.company].filter(Boolean).join(' · '))}</div>` : ''}</td><td>${esc(s.product.category)}</td>
         <td class="num">${Q(s.qty)} ${esc(s.product.unit || '')}</td><td class="num">${Q(s.sellable)}</td><td class="num">${M(s.product.salePrice)}</td>
         <td class="num">${M(s.value)}</td><td>${fmtDate(s.nextExpiry)}</td><td>${badges}</td></tr>`;
     }).join('');
@@ -757,8 +760,10 @@
       ${kpi({ label: 'Expiring soon', value: String(allSt.filter(x => x.expiring).length), icon: 'clock', tone: allSt.some(x => x.expiring) ? 'amber' : 'green', sub: 'Within ' + d.settings.expiryWarnDays + ' days' })}
       ${kpi({ label: 'Expired stock', value: String(allSt.filter(x => x.expired).length), icon: 'alert', tone: allSt.some(x => x.expired) ? 'red' : 'green', sub: 'Write it off or return it' })}</div>`;
     return kp + `<div class="panel"><div class="panel-head"><div class="toolbar">
-        <div class="search">${I('search', 16)}<input id="stq" placeholder="Search product" value="${esc(p.q || '')}"></div>
-        <select id="stc">${opts(C.PRODUCT_CATEGORIES, p.cat || '', 'All categories')}</select></div>
+        <div class="search">${I('search', 16)}<input id="stq" placeholder="Search name, code, ingredient" value="${esc(p.q || '')}"></div>
+        <select id="stc">${opts(C.PRODUCT_CATEGORIES, p.cat || '', 'All categories')}</select>
+        ${companies.length > 1 ? `<select id="stco">${opts(companies, p.co || '', 'All companies')}</select>` : ''}
+        <label class="chk"><input type="checkbox" id="stin" ${p.inst ? 'checked' : ''}> In stock only</label></div>
         <div class="toolbar"><button class="ghost" data-act="exportStock">${I('download', 16)} Excel</button><button data-act="newPurchase">${I('box', 16)} Add stock</button><button class="primary" data-act="newProduct">${I('plus', 16)} Add product</button></div></div>
       ${rows ? `<table><thead><tr><th>Product</th><th>Category</th><th class="num">In stock</th><th class="num">Sellable</th><th class="num">Sale price</th><th class="num">Value (cost)</th><th>Next expiry</th><th></th></tr></thead><tbody>${rows}</tbody>
       <tfoot><tr><td colspan="5">${list.length} product(s)</td><td class="num">${M(C.sum(list, s => s.value))}</td><td colspan="2"></td></tr></tfoot></table>`
@@ -769,6 +774,8 @@
     const q = v.querySelector('#stq'), c = v.querySelector('#stc');
     q.oninput = () => { S.params.q = q.value; clearTimeout(q._t); q._t = setTimeout(() => { render(); const n = document.getElementById('stq'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300); };
     c.onchange = () => { S.params.cat = c.value; render(); };
+    const co = v.querySelector('#stco'); if (co) co.onchange = () => { S.params.co = co.value; render(); };
+    const inst = v.querySelector('#stin'); if (inst) inst.onchange = () => { S.params.inst = inst.checked; render(); };
   }
   function productForm(p) {
     p = p || {};
@@ -779,7 +786,11 @@
         <div class="field"><label>Unit</label><select name="unit" required>${opts(C.UNITS, p.unit || 'Bottle')}</select></div>
         <div class="field"><label>Sale price (Rs per unit)</label><input type="number" step="any" min="0" name="salePrice" value="${esc(p.salePrice || '')}" required></div>
         <div class="field"><label>Reorder when stock falls to</label><input type="number" step="any" min="0" name="reorderLevel" value="${esc(p.reorderLevel || '')}"></div></div>
-        <div class="field"><label>Notes</label><input name="notes" value="${esc(p.notes)}" placeholder="e.g. pack size, company"></div>
+        <div class="grid2"><div class="field"><label>Pack size</label><input name="packSize" value="${esc(p.packSize)}" placeholder="e.g. 500 ML, 1 KG, 50 KG bag"></div>
+        <div class="field"><label>Company</label><input name="company" value="${esc(p.company)}" list="coList" placeholder="e.g. Ali Akbar Group"><datalist id="coList">${[...new Set(C.live(D().products).map(x => x.company).filter(Boolean))].sort().map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
+        <div class="field"><label>Active ingredient / crop</label><input name="composition" value="${esc(p.composition)}" placeholder="e.g. Emamectin Benzoate 1.9% EC"></div>
+        <div class="field"><label>Product code</label><input name="code" value="${esc(p.code)}" placeholder="Optional, e.g. P001"></div></div>
+        <div class="field"><label>Notes</label><input name="notes" value="${esc(p.notes)}"></div>
         ${p.id ? '' : `<div class="opening"><h4 class="sec">${I('box', 14)} Stock you already have (optional)</h4>
           <div class="grid4"><div class="field"><label>Quantity</label><input type="number" step="any" min="0" name="oQty" placeholder="0"></div>
           <div class="field"><label>Cost per unit (Rs)</label><input type="number" step="any" min="0" name="oCost"></div>
@@ -793,9 +804,11 @@
       onSubmit(fd) {
         const name = fd.name.trim();
         if (!name) return 'Enter a name.';
-        if (C.live(D().products).some(x => x.id !== p.id && x.name.toLowerCase() === name.toLowerCase())) return 'A product with this name already exists.';
+        const pk = (fd.packSize || '').trim().toLowerCase();
+        if (C.live(D().products).some(x => x.id !== p.id && x.name.toLowerCase() === name.toLowerCase() && (x.packSize || '').trim().toLowerCase() === pk)) return 'A product with this name and pack size already exists.';
         const rec = p.id ? C.byId(D().products, p.id) : { id: C.uid() };
-        Object.assign(rec, { name, category: fd.category, unit: fd.unit, salePrice: C.num(fd.salePrice), reorderLevel: C.num(fd.reorderLevel), notes: fd.notes });
+        Object.assign(rec, { name, category: fd.category, unit: fd.unit, salePrice: C.num(fd.salePrice), reorderLevel: C.num(fd.reorderLevel), notes: fd.notes,
+          packSize: (fd.packSize || '').trim(), company: (fd.company || '').trim(), composition: (fd.composition || '').trim(), code: (fd.code || '').trim() });
         C.stamp(rec);
         if (!p.id) D().products.push(rec);
         const oq = C.num(fd.oQty);
@@ -821,8 +834,9 @@
     }).join('');
     const used = C.live(d.purchases).some(x => (x.items || []).some(i => i.productId === id));
     openModal({
-      title: p.name, wide: true,
-      body: `<p class="hint">${esc(p.category)} · ${esc(p.unit || '')} · Sale price ${M(p.salePrice)} · Reorder at ${Q(p.reorderLevel)}</p>
+      title: C.productLabel(p), wide: true,
+      body: `<p class="hint">${esc([p.code, p.category, p.unit, p.company].filter(Boolean).join(' · '))} · Sale price ${M(p.salePrice)} · Reorder at ${Q(p.reorderLevel)}</p>
+        ${p.composition ? `<p class="hint">Active ingredient / crop: <b>${esc(p.composition)}</b></p>` : ''}${p.notes ? `<p class="hint">${esc(p.notes)}</p>` : ''}
         <h4>Batches in stock</h4>${rows ? `<table><thead><tr><th>Batch</th>${shopCol() ? '<th>Shop</th>' : ''}<th>Received</th><th>Expiry</th><th class="num">Qty left</th><th class="num">Cost</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : empty('No stock of this product yet. Click <b>Add stock</b>.', 'box')}`,
       extraFoot: `${!used ? `<button type="button" class="danger" id="delP">${I('trash', 15)} Delete</button>` : ''}<button type="button" id="editP">${I('edit', 15)} Edit product</button><button type="button" class="primary" id="addS">${I('plus', 15)} Add stock</button>`,
       onOpen(form) {
@@ -1177,6 +1191,8 @@
       <div class="panel span2"><div class="panel-head"><h3>${I('cloud', 16)} Backup</h3>${lb ? `<span class="pill st-good">${I('check', 12)} Last backup ${new Date(lb).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</span>` : '<span class="pill st-bad">No backup yet</span>'}</div><div class="panel-body">
         <div class="backup-hero"><div><b>Back up at the end of every day</b><p class="hint">Saves everything in one Excel file: sales, stock, clients, payments, expenses and the Owner's Section. Save it in your <b>Google Drive</b> folder so it is safe in the cloud. The same file restores everything on any computer.</p></div>
           <button class="primary big" data-act="backupNow">${I('cloud', 18)} Backup now</button></div>
+        ${S.info.platform !== 'browser' ? `<div class="subcard folder-row" style="margin-top:14px">${I('file', 16)}<div style="flex:1"><b>Backup folder</b><div class="hint">${S.backupFolder ? esc(S.backupFolder) + ' — <b>Backup now</b> saves here straight away.' : 'Not chosen yet. The first <b>Backup now</b> asks where to save; pick your <b>Google Drive</b> folder and it is remembered.'}</div></div>
+          <button type="button" class="ghost" data-act="chooseBackupFolder">${S.backupFolder ? 'Change folder' : 'Choose folder'}</button>${S.backupFolder ? `<button type="button" class="ghost" data-act="openBackupFolder">Open</button>` : ''}</div>` : ''}
         <div class="two-col" style="margin-top:16px"><div class="subcard"><h4 class="sec">Restore or add from a file</h4>
           <label class="inline radio"><input type="radio" name="imode" value="replace" checked> <span><b>Restore</b> — replace everything on this computer with the backup (new or repaired computer).</span></label>
           <label class="inline radio"><input type="radio" name="imode" value="merge"> <span><b>Add</b> — keep this computer's data and add another shop's records, to see all shops together.</span></label>
@@ -1259,8 +1275,8 @@
         return { name: 'Sale items', money: [7, 8, 9, 10], rows }; }
       case 'clients': return { name: 'Clients', money: [4], rows: [['Client', 'Type', 'Phone', 'Village / area', 'Udhaar balance', 'Last payment']].concat(
         sortedLive(d.customers, 'name').map(c => [c.name, c.type, c.phone || '', c.village || '', r2(C.customerBalance(d, c.id, shop)), C.customerLastPayment(d, c.id)])) };
-      case 'stock': return { name: 'Stock', money: [5, 6], rows: [['Product', 'Category', 'Unit', 'In stock', 'Sellable', 'Sale price', 'Value at cost', 'Next expiry', 'Status']].concat(
-        C.stockSummary(d, shop).sort((a, b) => a.product.name.localeCompare(b.product.name)).map(s => [s.product.name, s.product.category, s.product.unit, r2(s.qty), r2(s.sellable), r2(s.product.salePrice), r2(s.value), s.nextExpiry, [s.expired ? 'Expired stock' : '', s.expiring ? 'Expiring' : '', s.low ? 'Low' : ''].filter(Boolean).join(', ')])) };
+      case 'stock': return { name: 'Stock', money: [9, 10], rows: [['Code', 'Product', 'Pack size', 'Company', 'Category', 'Active ingredient / crop', 'Unit', 'In stock', 'Sellable', 'Sale price', 'Value at cost', 'Next expiry', 'Status']].concat(
+        C.stockSummary(d, shop).sort((a, b) => C.productLabel(a.product).localeCompare(C.productLabel(b.product))).map(s => [s.product.code || '', s.product.name, s.product.packSize || '', s.product.company || '', s.product.category, s.product.composition || '', s.product.unit, r2(s.qty), r2(s.sellable), r2(s.product.salePrice), r2(s.value), s.nextExpiry, [s.expired ? 'Expired stock' : '', s.expiring ? 'Expiring' : '', s.low ? 'Low' : '', !s.qty ? 'Out of stock' : ''].filter(Boolean).join(', ')])) };
       case 'batches': return { name: 'Stock batches', money: [5], rows: [['Product', 'Batch', 'Received', 'Expiry', 'Qty left', 'Cost per unit', 'Shop']].concat(
         C.batches(d, shop).filter(b => b.qty > 0).map(b => [prodName(b.productId), b.batchNo, b.date, b.expiry, r2(b.qty), r2(b.unitCost), C.shopName(d, b.shopId)])) };
       case 'purchases': return { name: 'Purchases', money: [4, 5, 6], rows: [['Purchase no.', 'Date', 'Supplier', 'Supplier invoice', 'Total', 'Paid', 'Still owed', 'Type', 'Shop']].concat(
@@ -1294,6 +1310,7 @@
     const name = `Zarai-backup-${fileSafe(d.settings.shopName)}-${stampNow()}.xlsx`;
     const r = await api.saveBinary(name, workbook(d, true), { backup: true });
     if (!r || !r.ok) return;
+    if (api.backupFolder) { const f = await api.backupFolder('get'); S.backupFolder = (f && f.folder) || ''; }
     d.settings.lastBackupAt = new Date().toISOString();
     commit('Backup saved: ' + (r.path || name));
   }
@@ -1499,6 +1516,8 @@
     },
     allowPopups: async () => { try { await Notification.requestPermission(); } catch (e) { /* ignore */ } render(); },
     exportPurchases: () => exportXlsx('purchases'),
+    chooseBackupFolder: async () => { const r = await api.backupFolder('choose'); S.backupFolder = (r && r.folder) || ''; render(); if (S.backupFolder) toast('Backups will be saved in ' + S.backupFolder); },
+    openBackupFolder: () => api.backupFolder('open'),
     openBackups: async () => { const r = await api.openBackups(); if (!r || !r.ok) toast('Backups folder is only available in the desktop app.', true); },
     exportStock: () => exportXlsx('stock'), exportUdhaar: () => exportXlsx('clients'), exportSales: () => exportXlsx('sales'), exportExpenses: () => exportXlsx('expenses'),
     loadDemo: () => { Demo.build(D()); commit('Demo data loaded'); },
@@ -1532,6 +1551,7 @@
   // ---------- start ----------
   async function start() {
     S.info = (await api.info()) || {};
+    try { const bf = api.backupFolder ? await api.backupFolder('get') : null; S.backupFolder = (bf && bf.folder) || ''; } catch (e) { S.backupFolder = ''; }
     let raw = null;
     try { raw = await api.load(); } catch (e) { raw = null; }
     let data = null;
