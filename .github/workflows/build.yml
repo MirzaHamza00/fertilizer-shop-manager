@@ -9,8 +9,31 @@ on:
 permissions:
   contents: write
 
+env:
+  GH_TOKEN: ${{ github.token }}
+
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          V=$(node -p "require('./package.json').version")
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF" = "refs/heads/main" ] || [[ "$GITHUB_REF" == refs/tags/v* ]]; then echo "publish=yes" >> "$GITHUB_OUTPUT"; fi
+      - name: Create the download page (as a draft until the builds pass)
+        if: steps.v.outputs.publish == 'yes'
+        run: |
+          TAG=${{ steps.v.outputs.tag }}
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "Zarai Shop Manager ${TAG#v}" --notes-file .github/release-notes.md
+
   build:
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
@@ -38,11 +61,6 @@ jobs:
             echo "::error title=Build failed ${RUNNER_OS}::$MSG"
             exit 1
           fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: zips-${{ matrix.os }}
-          path: dist/*.zip
-          if-no-files-found: error
       - name: Check the app really opens
         shell: bash
         run: |
@@ -65,41 +83,25 @@ jobs:
             echo "::error title=Self-test ${RUNNER_OS}::FAILED%0A$MSG"
             exit 1
           fi
+      - name: Upload to the download page
+        if: needs.prepare.outputs.publish == 'yes'
+        shell: bash
+        run: |
+          cd dist
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            cp Zarai-Shop-Manager-*-mac-arm64.zip Zarai-Shop-Manager-Mac-Apple-Silicon.zip
+            cp Zarai-Shop-Manager-*-mac-x64.zip   Zarai-Shop-Manager-Mac-Intel.zip
+          else
+            cp Zarai-Shop-Manager-*-win-x64.zip   Zarai-Shop-Manager-Windows.zip
+          fi
+          gh release upload "${{ needs.prepare.outputs.tag }}" *.zip --clobber -R "$GITHUB_REPOSITORY"
 
   release:
-    # Every successful build of main (or a v* tag) publishes a public download page:
-    # https://github.com/<owner>/<repo>/releases/latest
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    # Publishes https://github.com/<owner>/<repo>/releases/latest once both builds passed.
+    needs: [prepare, build]
+    if: needs.prepare.outputs.publish == 'yes'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - id: v
-        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v4
-        with:
-          path: out
-          merge-multiple: true
-      - name: Add files with fixed names (links that never change)
-        run: |
-          cd out
-          ls -la
-          cp Zarai-Shop-Manager-*-win-x64.zip   Zarai-Shop-Manager-Windows.zip
-          cp Zarai-Shop-Manager-*-mac-arm64.zip Zarai-Shop-Manager-Mac-Apple-Silicon.zip
-          cp Zarai-Shop-Manager-*-mac-x64.zip   Zarai-Shop-Manager-Mac-Intel.zip
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', steps.v.outputs.version) }}
-          name: Zarai Shop Manager ${{ steps.v.outputs.version }}
-          target_commitish: ${{ github.sha }}
-          make_latest: true
-          body: |
-            **Download for your laptop**
-            - Windows: **Zarai-Shop-Manager-Windows.zip**
-            - Mac with Apple chip (M1/M2/M3/M4): **Zarai-Shop-Manager-Mac-Apple-Silicon.zip**
-            - Older Mac with Intel chip: **Zarai-Shop-Manager-Mac-Intel.zip**
-
-            Unzip, then open **Zarai Shop Manager**. On first start choose *I have a backup file (.xlsx) to restore* to load your data.
-            Windows may show "Windows protected your PC": click **More info → Run anyway**.
-            Mac: right-click the app → **Open** → **Open** (first time only).
-          files: out/*.zip
+      - run: |
+          gh release edit "${{ needs.prepare.outputs.tag }}" -R "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view "${{ needs.prepare.outputs.tag }}" -R "$GITHUB_REPOSITORY" --json url,assets --jq '.url, (.assets[].name)'
