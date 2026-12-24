@@ -239,6 +239,75 @@
     t.style.left = x + 'px'; t.style.top = y + 'px';
   });
 
+
+  // Searchable dropdown on top of a normal <select>: type any part of the name, code, ingredient or company.
+  // The <select> stays the source of truth, so the rest of the form logic is unchanged.
+  function searchSelect(sel, extra) {
+    if (!sel || sel.disabled || sel.dataset.combo) return;
+    sel.dataset.combo = '1';
+    const wrap = document.createElement('div'); wrap.className = 'combo';
+    sel.parentNode.insertBefore(wrap, sel); wrap.appendChild(sel); sel.classList.add('combo-sel');
+    const inp = document.createElement('input'); inp.type = 'text'; inp.className = 'combo-in'; inp.autocomplete = 'off';
+    inp.placeholder = (sel.options[0] && !sel.options[0].value ? sel.options[0].text.replace('…', '') : 'Choose') + ' — type to search';
+    wrap.insertBefore(inp, sel);
+    const items = [...sel.options].filter(o => o.value).map(o => ({ v: o.value, l: o.text, s: (o.text + ' ' + (extra ? extra(o.value) : '')).toLowerCase() }));
+    const short = l => l.split(/\s+·\s+/)[0];
+    const cur = () => { const it = items.find(i => i.v === sel.value); return it ? short(it.l) : ''; };
+    inp.value = cur();
+    let list = null, shown = [], act = 0;
+    const close = () => { if (list) { list.remove(); list = null; } };
+    const place = () => {
+      if (!list) return;
+      const r = inp.getBoundingClientRect(), h = Math.min(320, window.innerHeight - 20);
+      const below = window.innerHeight - r.bottom - 8;
+      list.style.left = Math.max(8, Math.min(r.left, window.innerWidth - Math.max(r.width, 380) - 8)) + 'px';
+      list.style.width = Math.max(r.width, 380) + 'px';
+      list.style.maxHeight = Math.max(160, Math.min(h, below > 200 ? below : r.top - 8)) + 'px';
+      if (below > 200 || below > r.top) { list.style.top = (r.bottom + 4) + 'px'; list.style.bottom = ''; }
+      else { list.style.bottom = (window.innerHeight - r.top + 4) + 'px'; list.style.top = ''; }
+    };
+    const paint = () => {
+      list.innerHTML = shown.length ? shown.slice(0, 80).map((it, i) => {
+        const [main, ...rest] = it.l.split(/\s+·\s+/);
+        return `<div class="combo-opt ${i === act ? 'on' : ''} ${it.v === sel.value ? 'sel' : ''}" data-i="${i}"><b>${esc(main)}</b>${rest.length ? `<span>${esc(rest.join(' · '))}</span>` : ''}</div>`;
+      }).join('') + (shown.length > 80 ? `<div class="combo-more">${shown.length - 80} more — keep typing to narrow down</div>` : '')
+        : `<div class="combo-more">No product matches “${esc(inp.value)}”</div>`;
+      const on = list.querySelector('.combo-opt.on'); if (on) on.scrollIntoView({ block: 'nearest' });
+    };
+    const open = q => {
+      const words = (q || '').toLowerCase().split(/\s+/).filter(Boolean);
+      shown = items.filter(it => words.every(w => it.s.includes(w)));
+      act = Math.max(0, shown.findIndex(it => it.v === sel.value));
+      if (!list) {
+        list = document.createElement('div'); list.className = 'combo-list';
+        list.addEventListener('mousedown', e => { e.preventDefault(); const o = e.target.closest('.combo-opt'); if (o) pick(shown[+o.dataset.i]); });
+        document.body.appendChild(list);
+      }
+      place(); paint();
+    };
+    const pick = it => {
+      if (!it) return;
+      close(); inp.value = short(it.l);
+      if (sel.value !== it.v) { sel.value = it.v; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+    };
+    inp.addEventListener('focus', () => { inp.select(); open(''); });
+    inp.addEventListener('click', () => { if (!list) open(''); });
+    inp.addEventListener('input', () => open(inp.value));
+    inp.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (!list) return open(''); act = Math.max(0, Math.min(Math.min(shown.length, 80) - 1, act + (e.key === 'ArrowDown' ? 1 : -1))); paint(); }
+      else if (e.key === 'Enter') { if (list) { e.preventDefault(); pick(shown[act]); } }
+      else if (e.key === 'Escape') { if (list) { e.preventDefault(); e.stopPropagation(); close(); inp.value = cur(); } }
+      else if (e.key === 'Tab' && list && inp.value && shown.length && inp.value !== cur()) pick(shown[act]);
+    });
+    inp.addEventListener('blur', () => setTimeout(() => { close(); inp.value = cur(); }, 120));
+    const onScroll = e => { if (list && !list.contains(e.target)) place(); };
+    window.addEventListener('scroll', onScroll, true); window.addEventListener('resize', onScroll);
+    sel.addEventListener('change', () => { inp.value = cur(); });
+    new MutationObserver(() => { if (!document.body.contains(wrap)) { close(); window.removeEventListener('scroll', onScroll, true); window.removeEventListener('resize', onScroll); } })
+      .observe(document.body, { childList: true, subtree: true });
+  }
+  const productSearchText = id => { const p = C.byId(D().products, id); return p ? [p.code, p.packSize, p.composition, p.company, p.category].filter(Boolean).join(' ') : ''; };
+
   // ======================================================================
   // DASHBOARD
   // ======================================================================
@@ -373,7 +442,7 @@
     const stock = {};
     C.stockSummary(d, own()).forEach(s => { stock[s.product.id] = s.sellable; });
     if (editing) (editing.items || []).forEach(it => { stock[it.productId] = C.round2((stock[it.productId] || 0) + C.num(it.qty)); });
-    const prodOpts = products.slice().sort((a, b) => C.productLabel(a).localeCompare(C.productLabel(b))).map(p => ({ value: p.id, label: `${C.productLabel(p)}  ·  ${Q(stock[p.id] || 0)} ${p.unit || ''} in stock` }));
+    const prodOpts = products.slice().sort((a, b) => ((stock[b.id] || 0) > 0) - ((stock[a.id] || 0) > 0) || C.productLabel(a).localeCompare(C.productLabel(b))).map(p => ({ value: p.id, label: `${C.productLabel(p)}  ·  ${(stock[p.id] || 0) > 0 ? Q(stock[p.id]) + ' ' + (p.unit || '') + ' in stock' : 'out of stock'}` }));
     const clients = sortedLive(d.customers, 'name');
     const startClient = editing ? editing.customerId : prefCustomer;
     const body = `<div class="sale">
@@ -474,6 +543,7 @@
           tb.appendChild(tr);
           const sel = tr.querySelector('[data-f=p]');
           const setReq = () => { const on = !!sel.value; tr.querySelector('[data-f=q]').required = on; tr.querySelector('[data-f=r]').required = on; };
+          searchSelect(sel, productSearchText);
           sel.onchange = e => {
             const pr = C.byId(d.products, e.target.value); if (pr) tr.querySelector('[data-f=r]').value = pr.salePrice || '';
             setReq(); if (tr === tb.lastElementChild && sel.value) addLine();
@@ -689,6 +759,7 @@
           tb.appendChild(tr);
           const sel = tr.querySelector('[data-f=p]');
           const setReq = () => { const on = !!sel.value; tr.querySelector('[data-f=q]').required = on; tr.querySelector('[data-f=c]').required = on; };
+          searchSelect(sel, productSearchText);
           sel.onchange = () => { setReq(); if (!locked && tr === tb.lastElementChild && sel.value) addLine(); recalc(); tr.querySelector('[data-f=b]').focus(); };
           const rm = tr.querySelector('[data-rm]'); if (rm) rm.onclick = () => { tr.remove(); if (!tb.children.length) addLine(); recalc(); };
           tr.querySelectorAll('input').forEach(i => i.oninput = recalc);
