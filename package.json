@@ -1,7 +1,7 @@
 {
   "name": "zarai-shop-manager",
   "productName": "Zarai Shop Manager",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Shop, stock, udhaar and investment manager for an agri-inputs shop",
   "main": "main.js",
   "author": "Zarai Shop Manager",
