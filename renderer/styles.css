@@ -476,3 +476,7 @@ label.chk input { width: auto; margin: 0; }
 .combo-opt.on { background: #eef6ff; }
 .combo-opt.sel b { color: var(--green, #0f8a5f); }
 .combo-more { padding: 8px 10px; font-size: 12px; color: var(--muted, #64748b); }
+.kc-sum { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 6px; }
+.kc-sum > div { background: var(--bg2, #f6f8fb); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+.kc-sum span { font-size: 12.5px; color: var(--muted, #64748b); }
+.kc-sum b { font-size: 22px; }

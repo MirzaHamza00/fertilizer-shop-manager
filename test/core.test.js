@@ -229,4 +229,18 @@ t('backup reminder follows Pakistan time (PKT, UTC+5)', () => {
   assert.strictEqual(C.pkTime(new Date('2026-12-14T19:30:00Z')).date, '2026-12-15'); // 00:30 PKT next day
 });
 
+t('Kisan Card cash-out: commission adds to net profit, cash given is cash out', () => {
+  const A = C.emptyData('A');
+  const before = C.report(A, 'all', '2026-01-01', '2026-12-31');
+  A.cardCashouts.push({ id: 'k1', shopId: A.settings.shopId, date: '2026-12-10', amount: 50000, pct: 2, commission: 1000, updatedAt: '' });
+  A.cardCashouts.push({ id: 'k2', shopId: A.settings.shopId, date: '2026-12-11', amount: 10000, pct: 2, commission: 200, updatedAt: '', deleted: true });
+  const r = C.report(A, 'all', '2026-01-01', '2026-12-31');
+  assert.strictEqual(r.cardCommission, 1000);
+  assert.strictEqual(r.netProfit - before.netProfit, 1000);
+  assert.strictEqual(r.cardCashGiven, 49000);
+  assert.strictEqual(r.cashOut - before.cashOut, 49000);
+  assert.strictEqual(r.receivedByMethod['Kisan Card cash-out (swiped)'], 50000);
+  C.assignNumbers(A); assert.ok(/^KC-/.test(A.cardCashouts[0].no));
+});
+
 console.log(`\n${passed} tests passed`);

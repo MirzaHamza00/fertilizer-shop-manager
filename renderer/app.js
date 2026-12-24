@@ -163,13 +163,13 @@
   // ---------- layout ----------
   const TITLES = {
     dashboard: 'Dashboard', sales: 'Sales', purchases: 'Purchases', stock: 'Stock & Products', customers: 'Clients',
-    customer: 'Client account', suppliers: 'Suppliers', supplier: 'Supplier account', expenses: 'Shop Expenses',
+    customer: 'Client account', suppliers: 'Suppliers', supplier: 'Supplier account', expenses: 'Shop Expenses', cardcash: 'Kisan Card Cash',
     reports: 'Reports', owner: "Owner's Section", settings: 'Data & Settings'
   };
   const NAV = [
     ['dashboard', 'home', 'Dashboard'], ['sales', 'receipt', 'Sales'], ['purchases', 'cart', 'Purchases'],
     ['stock', 'box', 'Stock & Products'], ['customers', 'users', 'Clients'], ['suppliers', 'truck', 'Suppliers'],
-    ['expenses', 'wallet', 'Shop Expenses'], ['reports', 'chart', 'Reports'], ['-'],
+    ['expenses', 'wallet', 'Shop Expenses'], ['cardcash', 'card', 'Kisan Card Cash'], ['reports', 'chart', 'Reports'], ['-'],
     ['owner', 'lock', "Owner's Section"], ['settings', 'sliders', 'Data & Settings']
   ];
   function nav(view, params) { S.view = view; S.params = params || {}; render(); document.getElementById('view').scrollTop = 0; }
@@ -329,7 +329,7 @@
 
     const kpis = `<div class="kpis">
       ${kpi({ label: 'Sales — ' + pn, value: M(r.revenue), icon: 'trend', tone: 'blue', sub: r.salesCount + ' bills · today ' + M(db.today.revenue), spark: Viz.spark(daily.slice(-14).map(x => x.revenue), Viz.SERIES[0]) })}
-      ${kpi({ label: 'Net profit — ' + pn, value: M(r.netProfit), icon: 'coins', tone: r.netProfit >= 0 ? 'green' : 'red', sub: 'Gross ' + M(r.grossProfit) + ' (' + margin + '%) − expenses ' + M(r.expenseTotal) })}
+      ${kpi({ label: 'Net profit — ' + pn, value: M(r.netProfit), icon: 'coins', tone: r.netProfit >= 0 ? 'green' : 'red', sub: 'Gross ' + M(r.grossProfit) + ' (' + margin + '%)' + (r.cardCommission ? ' + card commission ' + M(r.cardCommission) : '') + ' − expenses ' + M(r.expenseTotal) })}
       ${kpi({ label: 'Udhaar to collect', value: M(db.udhaarTotal), icon: 'users', tone: 'amber', sub: db.udhaarCount + ' client' + (db.udhaarCount === 1 ? '' : 's') })}
       ${kpi({ label: 'Stock value (at cost)', value: M(db.stockValue), icon: 'box', tone: 'blue', sub: 'Right now' })}
     </div>`;
@@ -1109,6 +1109,79 @@
   }
 
   // ======================================================================
+  // KISAN CARD CASH-OUT SERVICE
+  // ======================================================================
+  const defPct = () => { const v = D().settings.cardCommissionPct; return v === undefined || v === '' ? 2 : C.num(v); };
+  function viewCardCash() {
+    const p = S.params, d = D();
+    const from = p.from || ALL(), to = p.to || C.today();
+    const list = byDateDesc(C.live(d.cardCashouts || []).filter(c => C.inShop(c, S.shop) && C.inRange(c, from, to)));
+    const r = C.report(d, S.shop, from, to);
+    const rows = list.map(c => `<tr class="click" data-act="viewCardCash" data-id="${c.id}"><td><b>${esc(c.no || '')}</b> ${shopTag(c)}</td><td class="muted">${fmtDate(c.date)}</td>
+      <td>${esc(c.clientName || 'Walk-in')}${c.ref ? `<div class="hint">${esc(c.ref)}</div>` : ''}</td><td class="num">${M(c.amount)}</td>
+      <td class="num">${Q(c.pct)}%</td><td class="num ok"><b>${M(c.commission)}</b></td><td class="num">${M(C.num(c.amount) - C.num(c.commission))}</td></tr>`).join('');
+    return `<div class="kpis">
+        ${kpi({ label: 'Commission earned', value: M(r.cardCommission), icon: 'coins', tone: 'green', sub: 'Added to net profit' })}
+        ${kpi({ label: 'Amount swiped', value: M(r.cardSwiped), icon: 'card', tone: 'blue', sub: r.cardCount + ' transaction' + (r.cardCount === 1 ? '' : 's') })}
+        ${kpi({ label: 'Cash given to clients', value: M(r.cardCashGiven), icon: 'wallet', tone: 'amber', sub: 'Paid out of the shop cash' })}
+        ${kpi({ label: 'Average commission', value: r.cardSwiped ? (Math.round(r.cardCommission / r.cardSwiped * 1000) / 10) + '%' : '—', icon: 'trend', tone: 'blue', sub: 'Default rate ' + defPct() + '%' })}
+      </div>
+      <div class="panel"><div class="panel-head"><div class="toolbar">${rangeBar('k')}</div><button class="primary" data-act="newCardCash">${I('plus', 16)} New cash-out</button></div>
+      ${rows ? `<table><thead><tr><th>No.</th><th>Date</th><th>Client</th><th class="num">Swiped</th><th class="num">Rate</th><th class="num">Commission</th><th class="num">Cash given</th></tr></thead><tbody>${rows}</tbody>
+        <tfoot><tr><td colspan="3">Total</td><td class="num">${M(r.cardSwiped)}</td><td></td><td class="num">${M(r.cardCommission)}</td><td class="num">${M(r.cardCashGiven)}</td></tr></tfoot></table>`
+        : empty('No Kisan Card cash-outs in this period. When a client swipes the card for cash, add it here.', 'card')}</div>`;
+  }
+  function cardCashForm(c) {
+    c = c || {};
+    const pct0 = c.id ? C.num(c.pct) : defPct();
+    openModal({
+      title: (c.id ? 'Edit' : 'New') + ' Kisan Card cash-out', submit: 'Save',
+      body: `<p class="hint" style="margin-top:0">The client swipes the Kisan Card on the machine; the shop gives cash and keeps a commission.</p>
+        <div class="grid2"><div class="field"><label>No.</label><input class="auto" readonly tabindex="-1" value="${esc(c.no || C.nextNo(D(), 'cardCashouts', own()))}"></div>
+        <div class="field"><label>Date</label><input type="date" name="date" value="${c.date || C.today()}" required></div></div>
+        <div class="grid2"><div class="field"><label>Client name</label><input name="clientName" value="${esc(c.clientName)}" placeholder="Optional"></div>
+        <div class="field"><label>Card / slip no.</label><input name="ref" value="${esc(c.ref)}" placeholder="Optional, e.g. last 4 digits or slip no."></div></div>
+        <div class="grid3"><div class="field"><label>Amount swiped (Rs)</label><input type="number" step="any" min="0" name="amount" id="kcAmt" value="${esc(c.amount || '')}" required></div>
+        <div class="field"><label>Commission %</label><input type="number" step="any" min="0" max="100" name="pct" id="kcPct" value="${pct0}" required></div>
+        <div class="field"><label>Commission (Rs)</label><input type="number" step="any" min="0" name="commission" id="kcCom" value="${esc(c.id ? c.commission : '')}" required></div></div>
+        <div class="kc-sum"><div><span>Give the client in cash</span><b id="kcCash">Rs 0</b></div><div><span>Shop keeps (profit)</span><b id="kcKeep" class="ok">Rs 0</b></div></div>`,
+      onOpen(form) {
+        const a = form.querySelector('#kcAmt'), pc = form.querySelector('#kcPct'), cm = form.querySelector('#kcCom');
+        const show = () => { const amt = C.num(a.value), com = C.num(cm.value); form.querySelector('#kcCash').textContent = M(Math.max(0, amt - com)); form.querySelector('#kcKeep').textContent = M(com); };
+        const fromPct = () => { cm.value = a.value ? C.round2(C.num(a.value) * C.num(pc.value) / 100) : ''; show(); };
+        a.oninput = fromPct; pc.oninput = fromPct;
+        cm.oninput = () => { if (C.num(a.value) > 0) pc.value = Math.round(C.num(cm.value) / C.num(a.value) * 10000) / 100; show(); };
+        show(); if (!c.id) a.focus();
+      },
+      onSubmit(fd) {
+        const amt = C.num(fd.amount), com = C.num(fd.commission);
+        if (amt <= 0) return 'Enter the amount swiped.';
+        if (com < 0 || com >= amt) return 'Commission must be less than the amount swiped.';
+        const r = c.id ? C.byId(D().cardCashouts, c.id) : { id: C.uid(), shopId: own(), no: C.nextNo(D(), 'cardCashouts', own()) };
+        Object.assign(r, { date: fd.date, clientName: (fd.clientName || '').trim(), ref: (fd.ref || '').trim(), amount: amt, pct: C.num(fd.pct), commission: C.round2(com) });
+        C.stamp(r);
+        if (!c.id) D().cardCashouts.push(r);
+        commit('Cash-out saved — commission ' + M(com));
+      }
+    });
+  }
+  function viewCardCashRec(id) {
+    const c = C.byId(D().cardCashouts, id); if (!c) return;
+    const mine = c.shopId === own();
+    openModal({
+      title: 'Kisan Card cash-out',
+      body: `<div class="rec-hero"><div class="rec-amt">${M(c.commission)}</div><span class="pill ok">Commission</span></div>
+        ${kv([['No.', esc(c.no || '')], ['Date', fmtDate(c.date)], ['Client', esc(c.clientName || 'Walk-in')], ['Card / slip no.', esc(c.ref || '—')], ['Amount swiped', M(c.amount)], ['Commission rate', Q(c.pct) + '%'], ['Cash given', M(C.num(c.amount) - C.num(c.commission))]])}`,
+      extraFoot: mine ? `<button type="button" class="danger" id="del">${I('trash', 15)} Delete</button><button type="button" class="primary" id="edit">${I('edit', 15)} Edit</button>` : '',
+      onOpen(form) {
+        if (!mine) return;
+        form.querySelector('#edit').onclick = () => cardCashForm(c);
+        form.querySelector('#del').onclick = () => confirmBox('Delete cash-out', `Delete ${esc(c.no || '')} (${M(c.amount)} swiped)?`, 'Delete', () => { c.deleted = true; C.stamp(c); commit('Cash-out deleted'); });
+      }
+    });
+  }
+
+  // ======================================================================
   // REPORTS
   // ======================================================================
   function viewReports() {
@@ -1120,21 +1193,21 @@
     const cats = C.categorySales(d, S.shop, from, to);
     const expRows = Object.entries(r.expensesByCategory).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, value: v }));
     const top = r.topProducts.slice(0, 8).map(x => ({ label: prodName(x.productId), value: x.revenue, sub: 'profit ' + M(x.revenue - x.cost) + ' · qty ' + Q(x.qty) }));
-    const pl = [['Sales', r.revenue, ''], ['Cost of goods sold', -r.cogs, ''], ['Gross profit', r.grossProfit, 'sub'], ['Shop expenses', -r.expenseTotal, ''], ['Stock written off', -r.writeOffs, ''], ['Net profit', r.netProfit, 'total']]
+    const pl = [['Sales', r.revenue, ''], ['Cost of goods sold', -r.cogs, ''], ['Gross profit', r.grossProfit, 'sub'], ['Kisan Card commission', r.cardCommission, ''], ['Shop expenses', -r.expenseTotal, ''], ['Stock written off', -r.writeOffs, ''], ['Net profit', r.netProfit, 'total']].filter(x => x[0] !== 'Kisan Card commission' || x[1])
       .map(([l, v, c]) => `<div class="pl-row ${c}"><span>${l}</span><b class="${c === 'total' ? (v >= 0 ? 'ok' : 'neg') : ''}">${M(v)}</b></div>`).join('');
     return `<div class="panel"><div class="panel-head"><div class="toolbar">${rangeBar('r')}</div>
         <button class="ghost" data-act="exportSales">${I('download', 16)} Export sales to Excel</button></div></div>
       <div class="kpis">
         ${kpi({ label: 'Sales', value: M(r.revenue), icon: 'receipt', tone: 'blue', sub: r.salesCount + ' bills' })}
         ${kpi({ label: 'Gross profit', value: M(r.grossProfit), icon: 'trend', tone: 'green', sub: r.revenue ? Math.round(r.grossProfit / r.revenue * 100) + '% margin' : '' })}
-        ${kpi({ label: 'Net profit', value: M(r.netProfit), icon: 'coins', tone: r.netProfit >= 0 ? 'green' : 'red', sub: 'After expenses & write-offs' })}
+        ${kpi({ label: 'Net profit', value: M(r.netProfit), icon: 'coins', tone: r.netProfit >= 0 ? 'green' : 'red', sub: r.cardCommission ? 'Incl. Kisan Card commission ' + M(r.cardCommission) : 'After expenses & write-offs' })}
         ${kpi({ label: 'Cash in − cash out', value: M(r.netCash), icon: 'wallet', tone: r.netCash >= 0 ? 'blue' : 'red', sub: 'In ' + C.moneyShort(r.cashIn) + ' · Out ' + C.moneyShort(r.cashOut) })}
       </div>
       <div class="grid-3">${panel('Sales and net profit — last 12 months', `<div class="chart">${Viz.bars(months.map(m => mLabel(m.month)), [{ name: 'Sales', values: months.map(m => m.revenue) }, { name: 'Net profit', values: months.map(m => Math.max(0, m.netProfit)), color: Viz.SERIES[2] }], { fmt: C.moneyShort, tipFmt: M })}</div>`, '', 'span2')}
         ${panel('Profit & loss', `<div class="panel-body pl">${pl}<div class="pl-note hint">Udhaar given ${M(r.creditGiven)} · collected ${M(r.collected)} · purchases ${M(r.purchasesTotal)}</div></div>`)}</div>
       <div class="grid-3">${panel('Best-selling products', top.length ? `<div class="panel-body">${Viz.hbars(top, { fmt: C.moneyShort })}</div>` : empty('No sales in this period.', 'tag'))}
         ${panel('Sales by category', cats.length ? `<div class="panel-body">${Viz.hbars(cats.map(c => ({ label: c.category, value: c.revenue })), { fmt: C.moneyShort, color: Viz.SERIES[2] })}</div>` : empty('No sales in this period.', 'tag'))}
-        ${panel('Money received by payment method', Object.keys(r.receivedByMethod).length ? `<div class="panel-body">${Viz.hbars(Object.entries(r.receivedByMethod).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, value: v })), { fmt: M, color: Viz.SERIES[0] })}<div class="hint" style="margin-top:12px">Sales paid at the counter plus udhaar payments received. Use this to check Kisan Card and bank amounts against your statements.</div></div>` : empty('No money received in this period.', 'coins'))}
+        ${panel('Money received by payment method', Object.keys(r.receivedByMethod).length ? `<div class="panel-body">${Viz.hbars(Object.entries(r.receivedByMethod).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, value: v })), { fmt: M, color: Viz.SERIES[0] })}<div class="hint" style="margin-top:12px">Sales paid at the counter, udhaar payments received and Kisan Card cash-out swipes. Use this to check Kisan Card and bank amounts against your statements.</div></div>` : empty('No money received in this period.', 'coins'))}
         ${panel('Expenses by category', expRows.length ? `<div class="panel-body">${Viz.hbars(expRows, { fmt: C.moneyShort, color: Viz.SERIES[1] })}</div>` : empty('No expenses in this period.', 'wallet'))}</div>`;
   }
 
@@ -1298,6 +1371,7 @@
       <div class="panel"><div class="panel-head"><h3>Shop details</h3></div><div class="panel-body"><form id="setForm">
         <div class="field"><label>Shop name (shown on receipts)</label><input name="shopName" value="${esc(s.shopName)}" required></div>
         <div class="field"><label>Owner name</label><input name="ownerName" value="${esc(s.ownerName)}"></div>
+        <div class="field"><label>Kisan Card cash-out commission (%)</label><input type="number" step="any" min="0" max="100" name="cardCommissionPct" value="${esc(defPct())}"><div class="hint">Used as the starting rate on every new cash-out; you can change it per transaction.</div></div>
         <button class="primary">Save details</button></form></div></div>
       <div class="panel"><div class="panel-head"><h3>${I('download', 16)} Excel reports</h3></div><div class="panel-body"><div class="toolbar">
         <button data-act="exportStock">Stock</button><button data-act="exportUdhaar">Clients & udhaar</button><button data-act="exportSales">Sales (all time)</button><button data-act="exportExpenses">Expenses (all time)</button><button data-act="exportPurchases">Purchases (all time)</button></div>
@@ -1316,6 +1390,7 @@
       const fd = Object.fromEntries(new FormData(e.target).entries());
       const s = D().settings;
       s.shopName = fd.shopName.trim() || s.shopName; s.ownerName = fd.ownerName;
+      if (fd.cardCommissionPct !== undefined && fd.cardCommissionPct !== '') s.cardCommissionPct = C.num(fd.cardCommissionPct);
       const me = D().shops.find(x => x.id === s.shopId); if (me) me.name = s.shopName;
       commit('Details saved');
     };
@@ -1368,6 +1443,8 @@
           .map(x => [x.p.no, x.p.date, x.t, x.w, x.p.method || 'Cash', r2(x.p.amount), x.p.ref || '', x.p.notes || ''])) };
       case 'expenses': return { name: 'Shop expenses', money: [3], rows: [['Expense no.', 'Date', 'Category', 'Amount', 'Notes', 'Shop']].concat(
         byDateDesc(C.live(d.expenses).filter(inR)).map(e => [e.no, e.date, e.category, r2(e.amount), e.notes || '', C.shopName(d, e.shopId)])) };
+      case 'cardcash': return { name: 'Kisan Card cash-outs', money: [4, 6, 7], rows: [['No.', 'Date', 'Client', 'Card / slip no.', 'Amount swiped', 'Commission %', 'Commission', 'Cash given', 'Shop']].concat(
+        byDateDesc(C.live(d.cardCashouts || []).filter(inR)).map(c => [c.no, c.date, c.clientName || 'Walk-in', c.ref || '', r2(c.amount), r2(c.pct), r2(c.commission), r2(C.num(c.amount) - C.num(c.commission)), C.shopName(d, c.shopId)])) };
       case 'suppliers': return { name: 'Suppliers', money: [2], rows: [['Supplier', 'Phone', 'You owe']].concat(sortedLive(d.suppliers, 'name').map(s => [s.name, s.phone || '', r2(C.supplierBalance(d, s.id, shop))])) };
       case 'investments': { const iv = C.investmentSummary(d); return { name: 'Investments', money: [3, 4, 5, 6], rows: [['Investment', 'Type', 'My share %', 'Money put in', 'Returns', 'Taken out', 'Net']].concat(iv.rows.map(x => [x.inv.name, x.inv.type, C.num(x.inv.ownershipPct), r2(x.invested), r2(x.returns), r2(x.withdrawn), r2(x.net)])) }; }
       case 'personal': return { name: 'Personal expenses', money: [2], rows: [['Date', 'Category', 'Amount', 'Notes']].concat(byDateDesc(C.live(d.personalExpenses).filter(e => C.inRange(e, from, to))).map(e => [e.date, e.category, r2(e.amount), e.notes || ''])) };
@@ -1378,7 +1455,7 @@
     }
   }
   function workbook(d, includePrivate) {
-    const kinds = ['summary', 'sales', 'saleItems', 'clients', 'stock', 'batches', 'purchases', 'payments', 'expenses', 'suppliers'].concat(includePrivate ? ['investments', 'personal'] : []);
+    const kinds = ['summary', 'sales', 'saleItems', 'clients', 'stock', 'batches', 'purchases', 'payments', 'expenses', 'cardcash', 'suppliers'].concat(includePrivate ? ['investments', 'personal'] : []);
     const sheets = kinds.map(k => sheetFor(k, d, 'all', null, null));
     const json = JSON.stringify(C.exportData(d, includePrivate));
     const chunks = []; for (let i = 0; i < json.length; i += 30000) chunks.push([json.slice(i, i + 30000)]);
@@ -1571,6 +1648,7 @@
     openSupplier: el => nav('supplier', { id: el.dataset.id }),
     receivePayment: el => paymentForm('customer', el.dataset.id), payPayment: el => paymentForm('supplier', el.dataset.id),
     delPayment: el => { const r = C.byId(D()[el.dataset.coll], el.dataset.id); confirmBox('Delete payment', `Delete this payment of ${M(r.amount)}?`, 'Delete', () => { r.deleted = true; C.stamp(r); commit('Payment deleted'); }); },
+    newCardCash: () => cardCashForm(), viewCardCash: el => viewCardCashRec(el.dataset.id),
     newExpense: () => expenseForm(), editExpense: el => expenseForm(C.byId(D().expenses, el.dataset.id)),
     delExpense: el => { const r = C.byId(D().expenses, el.dataset.id); confirmBox('Delete expense', `Delete ${esc(r.category)} expense of ${M(r.amount)}?`, 'Delete', () => { r.deleted = true; C.stamp(r); commit('Expense deleted'); }); },
     viewExpense: el => viewExpense(el.dataset.id), viewPersonal: el => viewExpense(el.dataset.id, 'personalExpenses'),
@@ -1623,11 +1701,11 @@
   const VIEWS = {
     dashboard: viewDashboard, sales: viewSales, purchases: viewPurchases, stock: viewStock, customers: viewCustomers,
     customer: () => ledgerView('customer'), suppliers: viewSuppliers, supplier: () => ledgerView('supplier'),
-    expenses: viewExpenses, reports: viewReports, owner: viewOwner, settings: viewSettings
+    expenses: viewExpenses, cardcash: viewCardCash, reports: viewReports, owner: viewOwner, settings: viewSettings
   };
   const AFTER = {
     dashboard: v => bindRange(v, 'd'), sales: afterSales, purchases: v => bindRange(v, 'p'), stock: afterStock, customers: afterCustomers,
-    expenses: v => bindRange(v, 'e'), reports: v => bindRange(v, 'r'), owner: afterOwner, settings: afterSettings
+    expenses: v => bindRange(v, 'e'), cardcash: v => bindRange(v, 'k'), reports: v => bindRange(v, 'r'), owner: afterOwner, settings: afterSettings
   };
 
   // ---------- start ----------

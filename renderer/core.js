@@ -11,7 +11,7 @@
   const SCHEMA_VERSION = 1;
 
   // Collections tied to one shop (each record has shopId)
-  const SHOP_COLLECTIONS = ['purchases', 'sales', 'customerPayments', 'supplierPayments', 'expenses', 'adjustments'];
+  const SHOP_COLLECTIONS = ['purchases', 'sales', 'customerPayments', 'supplierPayments', 'expenses', 'adjustments', 'cardCashouts'];
   // Shared master lists (no shopId)
   const MASTER_COLLECTIONS = ['products', 'customers', 'suppliers'];
   // Owner's private section
@@ -34,7 +34,8 @@
   // Automatic, read-only serial numbers (per shop)
   const NUMBERING = {
     sales: { field: 'invoiceNo', prefix: 'S-' }, purchases: { field: 'no', prefix: 'P-' },
-    customerPayments: { field: 'no', prefix: 'R-' }, supplierPayments: { field: 'no', prefix: 'SP-' }, expenses: { field: 'no', prefix: 'E-' }
+    customerPayments: { field: 'no', prefix: 'R-' }, supplierPayments: { field: 'no', prefix: 'SP-' }, expenses: { field: 'no', prefix: 'E-' },
+    cardCashouts: { field: 'no', prefix: 'KC-' }
   };
 
   // ---------- small helpers ----------
@@ -75,7 +76,7 @@
       schema: SCHEMA_VERSION,
       settings: {
         shopId, shopName: shopName || 'My Shop', ownerName: '', pinHash: '',
-        expiryWarnDays: 60, udhaarLimit: 50000, backupHour: 18, lastBackupAt: '', dismissed: {},
+        expiryWarnDays: 60, udhaarLimit: 50000, backupHour: 18, cardCommissionPct: 2, lastBackupAt: '', dismissed: {},
         createdAt: new Date().toISOString(), setupDone: false
       },
       shops: [{ id: shopId, name: shopName || 'My Shop' }]
@@ -254,6 +255,9 @@
     const custPay = live(d.customerPayments).filter(p => inShop(p, shop) && inRange(p, from, to));
     const supPay = live(d.supplierPayments).filter(p => inShop(p, shop) && inRange(p, from, to));
     const adjustments = live(d.adjustments).filter(a => inShop(a, shop) && inRange(a, from, to));
+    // Kisan Card cash-out service: client swipes the card, shop gives cash minus a commission
+    const cashouts = live(d.cardCashouts || []).filter(c => inShop(c, shop) && inRange(c, from, to));
+    const commission = sum(cashouts, c => c.commission);
     const bmap = {};
     batches(d, 'all').forEach(b => { bmap[b.id] = b; });
 
@@ -276,11 +280,14 @@
     const byMethod = {};
     sales.forEach(s => { if (num(s.paid) > 0) { const m = s.payMethod || 'Cash'; byMethod[m] = round2((byMethod[m] || 0) + num(s.paid)); } });
     custPay.forEach(p => { const m = p.method || 'Cash'; byMethod[m] = round2((byMethod[m] || 0) + num(p.amount)); });
-    const cashOut = round2(sum(purchases, p => p.paid) + sum(supPay, p => p.amount) + expenseTotal);
+    if (cashouts.length) byMethod['Kisan Card cash-out (swiped)'] = sum(cashouts, c => c.amount);
+    const cashGiven = sum(cashouts, c => num(c.amount) - num(c.commission));
+    const cashOut = round2(sum(purchases, p => p.paid) + sum(supPay, p => p.amount) + expenseTotal + cashGiven);
     return {
       salesCount: sales.length, revenue, cogs, grossProfit: round2(revenue - cogs), writeOffs,
       expenseTotal, expensesByCategory: byCat,
-      netProfit: round2(revenue - cogs - writeOffs - expenseTotal),
+      netProfit: round2(revenue - cogs - writeOffs - expenseTotal + commission),
+      cardCommission: commission, cardSwiped: sum(cashouts, c => c.amount), cardCashGiven: cashGiven, cardCount: cashouts.length,
       purchasesTotal: sum(purchases, p => p.total), creditGiven: round2(sum(sales, s => num(s.total) - num(s.paid))),
       collected: sum(custPay, p => p.amount), cashIn, cashOut, netCash: round2(cashIn - cashOut), receivedByMethod: byMethod,
       topProducts: Object.values(byProduct).sort((a, b) => b.revenue - a.revenue)
@@ -307,7 +314,7 @@
   // Earliest date with any activity, so filters can default to "All time"
   function firstActivityDate(d, shop) {
     let min = '';
-    ['sales', 'purchases', 'expenses', 'customerPayments', 'supplierPayments', 'adjustments', 'personalExpenses', 'investmentTxns'].forEach(k => {
+    ['sales', 'purchases', 'expenses', 'cardCashouts', 'customerPayments', 'supplierPayments', 'adjustments', 'personalExpenses', 'investmentTxns'].forEach(k => {
       live(d[k] || []).forEach(x => { if (x.date && (!shop || shop === 'all' || !x.shopId || x.shopId === shop) && (!min || x.date < min)) min = x.date; });
     });
     return min || today();
