@@ -12,7 +12,7 @@
     "test": "node test/core.test.js && node test/xlsx.test.js",
     "dist:win": "electron-builder --win --publish never",
     "dist:mac": "electron-builder --mac --publish never",
-    "dist:mac-old": "npm install --no-save electron@32 && electron-builder --mac zip --x64 --publish never -c.artifactName=Zarai-Shop-Manager-${version}-mac-x64-old-macos.${ext}"
+    "dist:mac-old": "npm install --no-save electron@32 && electron-builder --mac zip --x64 --publish never -c.electronVersion=$(node -p \"require('electron/package.json').version\") -c.artifactName=Zarai-Shop-Manager-${version}-mac-x64-old-macos.${ext}"
   },
   "devDependencies": {
     "electron": "^37.6.0",
