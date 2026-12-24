@@ -304,6 +304,15 @@
     };
   }
 
+  // Earliest date with any activity, so filters can default to "All time"
+  function firstActivityDate(d, shop) {
+    let min = '';
+    ['sales', 'purchases', 'expenses', 'customerPayments', 'supplierPayments', 'adjustments', 'personalExpenses', 'investmentTxns'].forEach(k => {
+      live(d[k] || []).forEach(x => { if (x.date && (!shop || shop === 'all' || !x.shopId || x.shopId === shop) && (!min || x.date < min)) min = x.date; });
+    });
+    return min || today();
+  }
+
   // ---------- owner's investments ----------
   function investmentSummary(d) {
     const tx = live(d.investmentTxns);
@@ -526,7 +535,7 @@
 
   return {
     SCHEMA_VERSION, SHOP_COLLECTIONS, MASTER_COLLECTIONS, PRIVATE_COLLECTIONS, ALL_COLLECTIONS,
-    PRODUCT_CATEGORIES, productLabel, UNITS, EXPENSE_CATEGORIES, PERSONAL_CATEGORIES, INVESTMENT_TYPES, PAY_METHODS, CLIENT_TYPES, NUMBERING,
+    PRODUCT_CATEGORIES, productLabel, firstActivityDate, UNITS, EXPENSE_CATEGORIES, PERSONAL_CATEGORIES, INVESTMENT_TYPES, PAY_METHODS, CLIENT_TYPES, NUMBERING,
     nextNo, assignNumbers, alerts, pkTime,
     uid, today, addDays, monthStart, num, round2, sum, money, qtyFmt, live, inShop, inRange, byId, stamp,
     emptyData, migrate, shopName, batches, batchStatus, stockSummary, allocate,

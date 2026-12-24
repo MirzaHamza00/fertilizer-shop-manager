@@ -245,43 +245,43 @@
   function viewDashboard() {
     const d = D(), shop = S.shop, tdy = C.today();
     const db = C.dashboard(d, shop);
-    const yest = C.report(d, shop, C.addDays(tdy, -1), C.addDays(tdy, -1));
-    const ms = C.monthStart(tdy), lastMs = C.monthKeyAdd(tdy.slice(0, 7), -1) + '-01';
-    const dayOfMonth = +tdy.slice(8, 10);
-    const lastMonthSameDay = lastMs.slice(0, 8) + String(Math.min(dayOfMonth, +C.monthEnd(lastMs.slice(0, 7)).slice(8))).padStart(2, '0');
-    const prev = C.report(d, shop, lastMs, lastMonthSameDay);
-    const daily = C.dailySeries(d, shop, 30, tdy);
-    const last14 = daily.slice(-14).map(x => x.revenue);
-    const months = C.monthlySeries(d, shop, 6, tdy);
-    const cats = C.categorySales(d, shop, ms, tdy);
+    rangeBar('d');
+    const from = S.params.from, to = S.params.to, pn = periodName();
+    const r = C.report(d, shop, from, to);
+    const span = Math.round((new Date(to) - new Date(from)) / 864e5) + 1;
+    const mLabel = k => ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+k.slice(5, 7) - 1];
+    const nMonths = Math.max(1, (+to.slice(0, 4) - +from.slice(0, 4)) * 12 + (+to.slice(5, 7) - +from.slice(5, 7)) + 1);
+    const months = C.monthlySeries(d, shop, Math.max(nMonths, 2), to);
+    const daily = C.dailySeries(d, shop, Math.min(Math.max(span, 7), 62), to);
+    const cats = C.categorySales(d, shop, from, to);
     const greeting = (h => h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening')(new Date().getHours());
     const who = d.settings.ownerName ? ', ' + d.settings.ownerName : '';
-    const mLabel = k => ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+k.slice(5, 7) - 1];
+    const margin = r.revenue ? Math.round(r.grossProfit / r.revenue * 100) : 0;
 
     const kpis = `<div class="kpis">
-      ${kpi({ label: "Today's sales", value: M(db.today.revenue), icon: 'receipt', tone: 'blue', delta: pct(db.today.revenue, yest.revenue), deltaLabel: 'vs yesterday', spark: Viz.spark(last14, Viz.SERIES[0]) })}
-      ${kpi({ label: 'Sales this month', value: M(db.month.revenue), icon: 'trend', tone: 'green', delta: pct(db.month.revenue, prev.revenue), deltaLabel: 'vs same days last month' })}
-      ${kpi({ label: 'Net profit this month', value: M(db.month.netProfit), icon: 'coins', tone: db.month.netProfit >= 0 ? 'green' : 'red', sub: 'After expenses & write-offs' })}
+      ${kpi({ label: 'Sales — ' + pn, value: M(r.revenue), icon: 'trend', tone: 'blue', sub: r.salesCount + ' bills · today ' + M(db.today.revenue), spark: Viz.spark(daily.slice(-14).map(x => x.revenue), Viz.SERIES[0]) })}
+      ${kpi({ label: 'Net profit — ' + pn, value: M(r.netProfit), icon: 'coins', tone: r.netProfit >= 0 ? 'green' : 'red', sub: 'Gross ' + M(r.grossProfit) + ' (' + margin + '%) − expenses ' + M(r.expenseTotal) })}
       ${kpi({ label: 'Udhaar to collect', value: M(db.udhaarTotal), icon: 'users', tone: 'amber', sub: db.udhaarCount + ' client' + (db.udhaarCount === 1 ? '' : 's') })}
+      ${kpi({ label: 'Stock value (at cost)', value: M(db.stockValue), icon: 'box', tone: 'blue', sub: 'Right now' })}
     </div>`;
 
-    const trend = panel('Sales — last 30 days', `<div class="chart">${Viz.area(daily.map(x => ({
-      value: x.revenue, label: x.date.slice(8) + ' ' + mLabel(x.date),
-      tip: fmtDate(x.date) + '\n' + M(x.revenue) + ' · ' + x.count + ' sale' + (x.count === 1 ? '' : 's')
-    })), { fmt: C.moneyShort, label: 'Daily sales, last 30 days' })}</div>`, `<span class="hint">Total ${M(C.sum(daily, x => x.revenue))}</span>`, 'span2');
+    const trend = span > 62
+      ? panel('Sales by month — ' + pn, `<div class="chart">${Viz.area(months.map(m => ({ value: m.revenue, label: mLabel(m.month) + ' ' + m.month.slice(2, 4), tip: mLabel(m.month) + ' ' + m.month.slice(0, 4) + '\n' + M(m.revenue) })), { fmt: C.moneyShort, label: 'Monthly sales' })}</div>`, `<span class="hint">Total ${M(r.revenue)}</span>`, 'span2')
+      : panel('Daily sales — ' + pn, `<div class="chart">${Viz.area(daily.map(x => ({ value: x.revenue, label: x.date.slice(8) + ' ' + mLabel(x.date), tip: fmtDate(x.date) + '\n' + M(x.revenue) + ' · ' + x.count + ' sale' + (x.count === 1 ? '' : 's') })), { fmt: C.moneyShort, label: 'Daily sales' })}</div>`, `<span class="hint">Total ${M(r.revenue)}</span>`, 'span2');
 
-    const credit = C.round2(db.month.revenue - C.sum(C.live(d.sales).filter(s => C.inShop(s, shop) && C.inRange(s, ms, tdy)), s => s.paid));
-    const mix = panel('This month — how sales were paid', `<div class="panel-body">
-        <div class="hero-num">${M(db.month.revenue)}<span>total sales</span></div>
-        ${Viz.split([{ label: 'Paid at sale', value: C.round2(db.month.revenue - credit), color: Viz.SERIES[0] }, { label: 'Given on udhaar', value: credit, color: Viz.SERIES[1] }], { fmt: M })}
-        <div class="mini-stats"><div><span>Udhaar collected</span><b>${M(db.month.collected)}</b></div><div><span>Cash in</span><b>${M(db.month.cashIn)}</b></div></div>
+    const credit = C.round2(r.revenue - C.sum(C.live(d.sales).filter(s => C.inShop(s, shop) && C.inRange(s, from, to)), s => s.paid));
+    const mix = panel('How sales were paid — ' + pn, `<div class="panel-body">
+        <div class="hero-num">${M(r.revenue)}<span>total sales</span></div>
+        ${Viz.split([{ label: 'Paid at sale', value: C.round2(r.revenue - credit), color: Viz.SERIES[0] }, { label: 'Given on udhaar', value: credit, color: Viz.SERIES[1] }], { fmt: M })}
+        <div class="mini-stats"><div><span>Udhaar collected</span><b>${M(r.collected)}</b></div><div><span>Cash in</span><b>${M(r.cashIn)}</b></div></div>
       </div>`);
 
-    const monthly = panel('Sales vs expenses — last 6 months', `<div class="chart">${Viz.bars(months.map(m => mLabel(m.month)), [
-      { name: 'Sales', values: months.map(m => m.revenue) }, { name: 'Shop expenses', values: months.map(m => m.expenses) }], { fmt: C.moneyShort, tipFmt: M, label: 'Monthly sales and expenses', width: 560 })}
-      <div class="chart-foot">${months.map(m => `<div><span>${mLabel(m.month)} profit</span><b class="${m.netProfit >= 0 ? 'ok' : 'neg'}">${C.moneyShort(m.netProfit)}</b></div>`).join('')}</div></div>`);
+    const shown = months.slice(-12);
+    const monthly = panel('Sales vs expenses by month' + (months.length > 12 ? ' (last 12)' : ''), `<div class="chart">${Viz.bars(shown.map(m => mLabel(m.month)), [
+      { name: 'Sales', values: shown.map(m => m.revenue) }, { name: 'Shop expenses', values: shown.map(m => m.expenses) }], { fmt: C.moneyShort, tipFmt: M, label: 'Monthly sales and expenses', width: 560 })}
+      <div class="chart-foot">${shown.slice(-6).map(m => `<div><span>${mLabel(m.month)} profit</span><b class="${m.netProfit >= 0 ? 'ok' : 'neg'}">${C.moneyShort(m.netProfit)}</b></div>`).join('')}</div></div>`);
 
-    const catPanel = panel('Sales by category — this month', cats.length ? `<div class="panel-body">${Viz.hbars(cats.map(c => ({ label: c.category, value: c.revenue })), { fmt: C.moneyShort })}</div>` : empty('No sales this month yet', 'tag'));
+    const catPanel = panel('Sales by category — ' + pn, cats.length ? `<div class="panel-body">${Viz.hbars(cats.map(c => ({ label: c.category, value: c.revenue })), { fmt: C.moneyShort })}</div>` : empty('No sales in this period', 'tag'));
 
     const warn = d.settings.expiryWarnDays;
     const alerts = [];
@@ -294,18 +294,30 @@
 
     return `<div class="hello"><div><h2>${greeting}${esc(who)}</h2><p>Here's how ${esc(shop === 'all' ? 'your shops are' : C.shopName(d, shop) + ' is')} doing.</p></div>
         <div class="toolbar"><button data-act="newPurchase">${I('cart', 16)} New purchase</button><button data-act="receivePayment">${I('coins', 16)} Receive payment</button><button data-act="newExpense">${I('wallet', 16)} Add expense</button></div></div>
+      <div class="panel period-bar"><div class="toolbar">${rangeBar('d')}</div></div>
       ${kpis}<div class="grid-3">${trend}${mix}</div><div class="grid-2">${monthly}${catPanel}</div><div class="grid-2">${alertPanel}${ud}</div>`;
   }
 
   // ======================================================================
   // SALES
   // ======================================================================
+  const ALL = () => C.firstActivityDate(D(), S.shop);
+  function presets() {
+    const t = C.today();
+    return [['All time', ALL(), t], ['Today', t, t], ['This month', C.monthStart(), t], ['Last 30 days', C.addDays(t, -30), t], ['This year', t.slice(0, 4) + '-01-01', t]];
+  }
   function rangeBar(prefix) {
     const p = S.params;
-    if (!p.from) p.from = C.monthStart();
+    if (!p.from) p.from = ALL();
     if (!p.to) p.to = C.today();
+    const hit = presets().findIndex(([, f, t]) => p.from === f && p.to === t);
+    const pre = presets().map(([l, f, t], i) => `<button type="button" class="seg-btn ${i === hit ? 'on' : ''}" data-act="preset" data-from="${f}" data-to="${t}">${l}</button>`).join('');
     return `<label style="margin:0">From</label><input type="date" id="${prefix}From" value="${p.from}">
-      <label style="margin:0">To</label><input type="date" id="${prefix}To" value="${p.to}">`;
+      <label style="margin:0">To</label><input type="date" id="${prefix}To" value="${p.to}"><span class="presets">${pre}</span>`;
+  }
+  function periodName() {
+    const p = S.params, hit = presets().find(([, f, t]) => p.from === f && p.to === t);
+    return hit ? hit[0].toLowerCase() : fmtDate(p.from) + ' – ' + fmtDate(p.to);
   }
   function bindRange(v, prefix) {
     const f = v.querySelector('#' + prefix + 'From'), t = v.querySelector('#' + prefix + 'To');
@@ -315,7 +327,7 @@
 
   function viewSales() {
     const p = S.params, q = (p.q || '').toLowerCase(), tab = p.tab || 'all';
-    const from = p.from || C.monthStart(), to = p.to || C.today();
+    const from = p.from || ALL(), to = p.to || C.today();
     const inPeriod = C.live(D().sales).filter(s => C.inShop(s, S.shop) && C.inRange(s, from, to));
     const list = byDateDesc(inPeriod)
       .filter(s => tab === 'all' || (tab === 'paid' ? C.saleStatus(s) === 'paid' : C.saleStatus(s) !== 'paid'))
@@ -620,7 +632,7 @@
   // ======================================================================
   function viewPurchases() {
     const p = S.params;
-    const list = byDateDesc(C.live(D().purchases).filter(x => C.inShop(x, S.shop) && C.inRange(x, p.from || C.monthStart(), p.to || C.today())));
+    const list = byDateDesc(C.live(D().purchases).filter(x => C.inShop(x, S.shop) && C.inRange(x, p.from || ALL(), p.to || C.today())));
     const rows = list.map(x => {
       const due = C.round2(x.total - x.paid);
       return `<tr class="click" data-act="viewPurchase" data-id="${x.id}"><td><b>${esc(x.no || '')}</b> ${shopTag(x)}</td><td class="muted">${fmtDate(x.date)}</td><td>${x.kind === 'opening' ? '<span class="pill">Opening stock</span>' : esc(supName(x.supplierId))}${x.invoiceNo ? `<div class="hint">Invoice ${esc(x.invoiceNo)}</div>` : ''}</td><td>${(x.items || []).length} item(s)</td>
@@ -990,7 +1002,7 @@
   // ======================================================================
   function viewExpenses() {
     const p = S.params;
-    const list = byDateDesc(C.live(D().expenses).filter(e => C.inShop(e, S.shop) && C.inRange(e, p.from || C.monthStart(), p.to || C.today())));
+    const list = byDateDesc(C.live(D().expenses).filter(e => C.inShop(e, S.shop) && C.inRange(e, p.from || ALL(), p.to || C.today())));
     const byCat = {};
     list.forEach(e => { byCat[e.category] = (byCat[e.category] || 0) + C.num(e.amount); });
     const rows = list.map(e => `<tr class="click" data-act="viewExpense" data-id="${e.id}"><td><b>${esc(e.no || '')}</b></td><td class="muted">${fmtDate(e.date)}</td><td>${esc(e.category)} ${shopTag(e)}</td><td>${esc(e.notes || '')}</td><td class="num">${M(e.amount)}</td>
@@ -1030,17 +1042,16 @@
   // ======================================================================
   function viewReports() {
     const d = D(), p = S.params;
-    const from = p.from || C.monthStart(), to = p.to || C.today();
+    const from = p.from || ALL(), to = p.to || C.today();
     const r = C.report(d, S.shop, from, to);
     const months = C.monthlySeries(d, S.shop, 12, C.today());
     const mLabel = k => ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+k.slice(5, 7) - 1];
     const cats = C.categorySales(d, S.shop, from, to);
-    const presets = [['This month', C.monthStart(), C.today()], ['Last 30 days', C.addDays(C.today(), -30), C.today()], ['This year', C.today().slice(0, 4) + '-01-01', C.today()]];
     const expRows = Object.entries(r.expensesByCategory).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, value: v }));
     const top = r.topProducts.slice(0, 8).map(x => ({ label: prodName(x.productId), value: x.revenue, sub: 'profit ' + M(x.revenue - x.cost) + ' · qty ' + Q(x.qty) }));
     const pl = [['Sales', r.revenue, ''], ['Cost of goods sold', -r.cogs, ''], ['Gross profit', r.grossProfit, 'sub'], ['Shop expenses', -r.expenseTotal, ''], ['Stock written off', -r.writeOffs, ''], ['Net profit', r.netProfit, 'total']]
       .map(([l, v, c]) => `<div class="pl-row ${c}"><span>${l}</span><b class="${c === 'total' ? (v >= 0 ? 'ok' : 'neg') : ''}">${M(v)}</b></div>`).join('');
-    return `<div class="panel"><div class="panel-head"><div class="toolbar">${rangeBar('r')}${presets.map(([l, f, t]) => `<button class="seg-btn ${p.from === f && p.to === t ? 'on' : ''}" data-act="preset" data-from="${f}" data-to="${t}">${l}</button>`).join('')}</div>
+    return `<div class="panel"><div class="panel-head"><div class="toolbar">${rangeBar('r')}</div>
         <button class="ghost" data-act="exportSales">${I('download', 16)} Export sales to Excel</button></div></div>
       <div class="kpis">
         ${kpi({ label: 'Sales', value: M(r.revenue), icon: 'receipt', tone: 'blue', sub: r.salesCount + ' bills' })}
@@ -1081,8 +1092,8 @@
     }
     if (tab === 'personal') {
       const p = S.params;
-      const list = byDateDesc(C.live(d.personalExpenses).filter(e => C.inRange(e, p.from || C.monthStart(), p.to || C.today())));
-      const ps = C.personalSummary(d, p.from || C.monthStart(), p.to || C.today());
+      const list = byDateDesc(C.live(d.personalExpenses).filter(e => C.inRange(e, p.from || ALL(), p.to || C.today())));
+      const ps = C.personalSummary(d, p.from || ALL(), p.to || C.today());
       const rows = list.map(e => `<tr class="click" data-act="viewPersonal" data-id="${e.id}"><td class="muted">${fmtDate(e.date)}</td><td>${esc(e.category)}</td><td>${esc(e.notes || '')}</td><td class="num">${M(e.amount)}</td>
         <td class="num"><button class="ghost small" data-act="editPersonal" data-id="${e.id}" title="Edit">${I('edit', 15)}</button><button class="ghost small danger" data-act="delPersonal" data-id="${e.id}" title="Delete">${I('trash', 15)}</button></td></tr>`).join('');
       const cat = Object.entries(ps.byCategory).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${M(v)}</td></tr>`).join('');
@@ -1218,7 +1229,7 @@
         <div class="field"><label>Owner name</label><input name="ownerName" value="${esc(s.ownerName)}"></div>
         <button class="primary">Save details</button></form></div></div>
       <div class="panel"><div class="panel-head"><h3>${I('download', 16)} Excel reports</h3></div><div class="panel-body"><div class="toolbar">
-        <button data-act="exportStock">Stock</button><button data-act="exportUdhaar">Clients & udhaar</button><button data-act="exportSales">Sales (this month)</button><button data-act="exportExpenses">Expenses (this month)</button><button data-act="exportPurchases">Purchases (this month)</button></div>
+        <button data-act="exportStock">Stock</button><button data-act="exportUdhaar">Clients & udhaar</button><button data-act="exportSales">Sales (all time)</button><button data-act="exportExpenses">Expenses (all time)</button><button data-act="exportPurchases">Purchases (all time)</button></div>
         <p class="hint" style="margin-top:10px">Saved as .xlsx files that open in Excel.</p></div></div>
       <div class="panel"><div class="panel-head"><h3>${I('lock', 16)} Owner's PIN</h3></div><div class="panel-body">
         <p class="hint">Locks the Owner's Section. ${s.pinHash ? 'A PIN is set.' : 'No PIN set yet.'}</p>
@@ -1321,7 +1332,7 @@
     if (r && r.ok) toast('Saved ' + (r.path || name) + (inc ? ' (with Owner\'s Section)' : ''));
   }
   async function exportXlsx(kind) {
-    const d = D(), from = S.params.from || C.monthStart(), to = S.params.to || C.today();
+    const d = D(), from = S.params.from || ALL(), to = S.params.to || C.today();
     const ranged = ['sales', 'saleItems', 'purchases', 'payments', 'expenses'].includes(kind);
     const sheets = kind === 'sales' ? [sheetFor('sales', d, S.shop, from, to), sheetFor('saleItems', d, S.shop, from, to)] : [sheetFor(kind, d, S.shop, ranged ? from : null, ranged ? to : null)];
     const name = `${fileSafe(sheets[0].name)}${ranged ? `-${from}-to-${to}` : ''}-${C.today()}.xlsx`;
@@ -1544,7 +1555,7 @@
     expenses: viewExpenses, reports: viewReports, owner: viewOwner, settings: viewSettings
   };
   const AFTER = {
-    sales: afterSales, purchases: v => bindRange(v, 'p'), stock: afterStock, customers: afterCustomers,
+    dashboard: v => bindRange(v, 'd'), sales: afterSales, purchases: v => bindRange(v, 'p'), stock: afterStock, customers: afterCustomers,
     expenses: v => bindRange(v, 'e'), reports: v => bindRange(v, 'r'), owner: afterOwner, settings: afterSettings
   };
 
