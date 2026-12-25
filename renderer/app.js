@@ -327,9 +327,10 @@
     const who = d.settings.ownerName ? ', ' + d.settings.ownerName : '';
     const margin = r.revenue ? Math.round(r.grossProfit / r.revenue * 100) : 0;
 
-    const kpis = `<div class="kpis">
+    const kpis = `<div class="kpis five">
       ${kpi({ label: 'Sales — ' + pn, value: M(r.revenue), icon: 'trend', tone: 'blue', sub: r.salesCount + ' bills · today ' + M(db.today.revenue), spark: Viz.spark(daily.slice(-14).map(x => x.revenue), Viz.SERIES[0]) })}
-      ${kpi({ label: 'Net profit — ' + pn, value: M(r.netProfit), icon: 'coins', tone: r.netProfit >= 0 ? 'green' : 'red', sub: 'Gross ' + M(r.grossProfit) + ' (' + margin + '%)' + (r.cardCommission ? ' + card commission ' + M(r.cardCommission) : '') + ' − expenses ' + M(r.expenseTotal) })}
+      ${kpi({ label: 'Net profit before stock loss', value: M(r.netBeforeStock), icon: 'coins', tone: r.netBeforeStock >= 0 ? 'green' : 'red', sub: 'Gross ' + M(r.grossProfit) + ' (' + margin + '%)' + (r.cardCommission ? ' + card ' + C.moneyShort(r.cardCommission) : '') + ' − expenses ' + C.moneyShort(r.expenseTotal) })}
+      ${kpi({ label: 'Net profit after stock loss', value: M(r.netProfit), icon: 'coins', tone: r.netProfit >= 0 ? 'green' : 'red', sub: r.stockLoss ? 'Stock lost (expired, damaged…) ' + M(r.stockLoss) : 'No stock lost in this period' })}
       ${kpi({ label: 'Udhaar to collect', value: M(db.udhaarTotal), icon: 'users', tone: 'amber', sub: db.udhaarCount + ' client' + (db.udhaarCount === 1 ? '' : 's') })}
       ${kpi({ label: 'Stock value (at cost)', value: M(db.stockValue), icon: 'box', tone: 'blue', sub: 'Right now' })}
     </div>`;
@@ -732,7 +733,7 @@
     const defSup = editing ? editing.supplierId : ((sortedLive(d.suppliers, 'name')[0] || {}).id || '');
     openModal({
       title: editing ? 'Edit ' + (editing.kind === 'opening' ? 'opening stock ' : 'purchase ') + (editing.no || '') : 'Add stock — new purchase', wide: true, submit: editing ? 'Save changes' : 'Save purchase',
-      body: `${locked ? `<div class="note">${I('alert', 16)} Some stock from this purchase is already sold or written off, so products and quantities are locked. You can still change the other details.</div>` : ''}
+      body: `${locked ? `<div class="note">${I('alert', 16)} Some items from this purchase are already sold or written off. Products and quantities can't be changed now, because those sales and write-offs were taken from this stock. You can still change the cost, date, supplier, invoice no., amount paid and notes. To fix a wrong quantity, use <b>Write off → Stock count correction</b> or <b>Add stock</b>.</div>` : ''}
         <div class="grid4">
         <div class="field"><label>Purchase no.</label><input class="auto" readonly tabindex="-1" value="${esc(editing ? editing.no : C.nextNo(d, 'purchases', own()))}" title="Numbered automatically"></div>
         <div class="field"><label>Date</label><input type="date" name="date" value="${editing ? editing.date : C.today()}" required></div>
@@ -826,8 +827,9 @@
   // ======================================================================
   function viewStock() {
     const d = D(), p = S.params, q = (p.q || '').toLowerCase();
+    const stOk = s => !p.st || (p.st === 'in' ? s.qty > 0.0001 : p.st === 'out' ? s.qty <= 0.0001 : p.st === 'low' ? s.low : p.st === 'exp' ? (s.expired || s.expiring) : true);
     const list = C.stockSummary(d, S.shop)
-      .filter(s => (!p.cat || s.product.category === p.cat) && (!p.co || (s.product.company || '') === p.co) && (!p.inst || s.qty > 0)
+      .filter(s => (!p.cat || s.product.category === p.cat) && (!p.co || (s.product.company || '') === p.co) && stOk(s)
         && (!q || [s.product.name, s.product.code, s.product.packSize, s.product.composition, s.product.company].join(' ').toLowerCase().includes(q)))
       .sort((a, b) => C.productLabel(a.product).localeCompare(C.productLabel(b.product)));
     const companies = [...new Set(C.live(d.products).map(x => x.company).filter(Boolean))].sort();
@@ -842,11 +844,19 @@
       ${kpi({ label: 'Low stock', value: String(allSt.filter(x => x.low).length), icon: 'alert', tone: allSt.some(x => x.low) ? 'amber' : 'green', sub: 'At or below reorder level' })}
       ${kpi({ label: 'Expiring soon', value: String(allSt.filter(x => x.expiring).length), icon: 'clock', tone: allSt.some(x => x.expiring) ? 'amber' : 'green', sub: 'Within ' + d.settings.expiryWarnDays + ' days' })}
       ${kpi({ label: 'Expired stock', value: String(allSt.filter(x => x.expired).length), icon: 'alert', tone: allSt.some(x => x.expired) ? 'red' : 'green', sub: 'Write it off or return it' })}</div>`;
-    return kp + `<div class="panel"><div class="panel-head"><div class="toolbar">
+    const woAll = C.writeOffHistory(d, S.shop);
+    const stTabs = `<div class="segs" style="margin-bottom:14px"><button class="seg ${p.tab !== 'wo' ? 'on' : ''}" data-act="stockTab" data-tab="">Stock<span>${allSt.length}</span></button><button class="seg ${p.tab === 'wo' ? 'on' : ''}" data-act="stockTab" data-tab="wo">Write-off history<span>${woAll.length}</span></button></div>`;
+    if (p.tab === 'wo') {
+      return kp + stTabs + `<div class="kpis">${kpi({ label: 'Stock value written off', value: M(C.sum(woAll, x => x.value)), icon: 'box', tone: 'blue', sub: woAll.length + ' write-offs, all time' })}
+        ${kpi({ label: 'Money lost', value: M(C.sum(woAll, x => x.loss)), icon: 'alert', tone: 'red', sub: 'Taken off net profit (after stock loss)' })}
+        ${kpi({ label: 'Got back / not lost', value: M(C.sum(woAll, x => x.recovered)), icon: 'coins', tone: 'green', sub: 'Returned to company, count corrections' })}</div>
+        <div class="panel"><div class="panel-head"><h3>Write-off history</h3><span class="hint">Undo a write-off with the bin button — the stock goes back.</span></div>${writeOffTable()}</div>`;
+    }
+    return kp + stTabs + `<div class="panel"><div class="panel-head"><div class="toolbar">
         <div class="search">${I('search', 16)}<input id="stq" placeholder="Search name, code, ingredient" value="${esc(p.q || '')}"></div>
         <select id="stc">${opts(C.PRODUCT_CATEGORIES, p.cat || '', 'All categories')}</select>
         ${companies.length > 1 ? `<select id="stco">${opts(companies, p.co || '', 'All companies')}</select>` : ''}
-        <label class="chk"><input type="checkbox" id="stin" ${p.inst ? 'checked' : ''}> In stock only</label></div>
+        <select id="stst">${opts([{ value: 'in', label: 'In stock' }, { value: 'out', label: 'Out of stock' }, { value: 'low', label: 'Low stock' }, { value: 'exp', label: 'Expired / expiring' }], p.st || '', 'All products')}</select></div>
         <div class="toolbar"><button class="ghost" data-act="exportStock">${I('download', 16)} Excel</button><button data-act="newPurchase">${I('box', 16)} Add stock</button><button class="primary" data-act="newProduct">${I('plus', 16)} Add product</button></div></div>
       ${rows ? `<table><thead><tr><th>Product</th><th>Category</th><th class="num">In stock</th><th class="num">Sellable</th><th class="num">Sale price</th><th class="num">Value (cost)</th><th>Next expiry</th><th></th></tr></thead><tbody>${rows}</tbody>
       <tfoot><tr><td colspan="5">${list.length} product(s)</td><td class="num">${M(C.sum(list, s => s.value))}</td><td colspan="2"></td></tr></tfoot></table>`
@@ -855,10 +865,11 @@
   }
   function afterStock(v) {
     const q = v.querySelector('#stq'), c = v.querySelector('#stc');
+    if (!q) return;
     q.oninput = () => { S.params.q = q.value; clearTimeout(q._t); q._t = setTimeout(() => { render(); const n = document.getElementById('stq'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300); };
     c.onchange = () => { S.params.cat = c.value; render(); };
     const co = v.querySelector('#stco'); if (co) co.onchange = () => { S.params.co = co.value; render(); };
-    const inst = v.querySelector('#stin'); if (inst) inst.onchange = () => { S.params.inst = inst.checked; render(); };
+    const st = v.querySelector('#stst'); if (st) st.onchange = () => { S.params.st = st.value; render(); };
   }
   function productForm(p) {
     p = p || {};
@@ -920,7 +931,8 @@
       title: C.productLabel(p), wide: true,
       body: `<p class="hint">${esc([p.code, p.category, p.unit, p.company].filter(Boolean).join(' · '))} · Sale price ${M(p.salePrice)} · Reorder at ${Q(p.reorderLevel)}</p>
         ${p.composition ? `<p class="hint">Active ingredient / crop: <b>${esc(p.composition)}</b></p>` : ''}${p.notes ? `<p class="hint">${esc(p.notes)}</p>` : ''}
-        <h4>Batches in stock</h4>${rows ? `<table><thead><tr><th>Batch</th>${shopCol() ? '<th>Shop</th>' : ''}<th>Received</th><th>Expiry</th><th class="num">Qty left</th><th class="num">Cost</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : empty('No stock of this product yet. Click <b>Add stock</b>.', 'box')}`,
+        <h4>Batches in stock</h4>${rows ? `<table><thead><tr><th>Batch</th>${shopCol() ? '<th>Shop</th>' : ''}<th>Received</th><th>Expiry</th><th class="num">Qty left</th><th class="num">Cost</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : empty('No stock of this product yet. Click <b>Add stock</b>.', 'box')}
+        <h4 style="margin-top:18px">Write-off history</h4>${writeOffTable(id)}`,
       extraFoot: `${!used ? `<button type="button" class="danger" id="delP">${I('trash', 15)} Delete</button>` : ''}<button type="button" id="editP">${I('edit', 15)} Edit product</button><button type="button" class="primary" id="addS">${I('plus', 15)} Add stock</button>`,
       onOpen(form) {
         form.querySelector('#editP').onclick = () => productForm(p);
@@ -930,22 +942,63 @@
       }
     });
   }
+  const WO_REASONS = ['Expired', 'Returned to company', 'Damaged / leaked', 'Stock count correction', 'Other'];
   function writeOff(batchId) {
     const b = C.batches(D(), own()).find(x => x.id === batchId); if (!b) return;
     openModal({
       title: 'Write off stock — ' + prodName(b.productId), submit: 'Write off',
-      body: `<p class="hint">Batch ${esc(b.batchNo || '-')} · ${Q(b.qty)} left · expiry ${fmtDate(b.expiry)}</p>
-        <div class="grid2"><div class="field"><label>Quantity to remove</label><input type="number" step="any" min="0" name="qty" value="${b.qty}" required></div>
+      body: `<p class="hint" style="margin-top:0">Batch ${esc(b.batchNo || '-')} · ${Q(b.qty)} left · cost ${M(b.unitCost)} each · expiry ${fmtDate(b.expiry)}</p>
+        <div class="grid3"><div class="field"><label>Reason</label><select name="reason" id="woR" required>${opts(WO_REASONS, b.expiry && b.expiry < C.today() ? 'Expired' : '')}</select></div>
+        <div class="field"><label>Quantity to remove from stock</label><input type="number" step="any" min="0" name="qty" id="woQ" value="${b.qty}" required></div>
         <div class="field"><label>Date</label><input type="date" name="date" value="${C.today()}" required></div></div>
-        <div class="field"><label>Reason</label><select name="reason" required>${opts(['Expired', 'Damaged / leaked', 'Returned to company', 'Stock count correction', 'Other'])}</select></div>
-        <p class="hint">The cost of written-off stock is counted as a loss in reports.</p>`,
+        <div class="grid2" id="woMoney"><div class="field"><label>Stock value removed (at cost)</label><input class="auto" readonly tabindex="-1" id="woV"></div>
+        <div class="field"><label>Money lost (Rs)</label><input type="number" step="any" min="0" name="loss" id="woL"><div class="hint" id="woH"></div></div></div>
+        <div class="kc-sum" id="woSum"><div><span>Taken off net profit (after stock loss)</span><b id="woLoss" class="neg">Rs 0</b></div><div><span>Got back / not lost</span><b id="woBack" class="ok">Rs 0</b></div></div>
+        <div class="field" style="margin-top:12px"><label>Notes</label><input name="notes" placeholder="e.g. company credit note no., who took it back"></div>`,
+      onOpen(form) {
+        const r = form.querySelector('#woR'), q = form.querySelector('#woQ'), l = form.querySelector('#woL');
+        let touched = false;
+        const value = () => C.round2(C.num(q.value) * b.unitCost);
+        const defLoss = () => r.value === 'Returned to company' ? 0 : r.value === 'Stock count correction' ? 0 : value();
+        const show = () => {
+          const corr = r.value === 'Stock count correction';
+          form.querySelector('#woMoney').style.display = corr ? 'none' : '';
+          form.querySelector('#woSum').style.display = corr ? 'none' : '';
+          form.querySelector('#woV').value = M(value());
+          if (!touched) l.value = defLoss();
+          l.required = !corr;
+          form.querySelector('#woH').textContent = r.value === 'Returned to company' ? 'Value minus what the company paid or credited back.'
+            : r.value === 'Expired' ? 'If the company gives something back for expired stock, enter only the part you lose.' : 'Usually the full cost.';
+          const loss = corr ? 0 : Math.min(C.num(l.value), value());
+          form.querySelector('#woLoss').textContent = M(loss);
+          form.querySelector('#woBack').textContent = M(Math.max(0, value() - loss));
+        };
+        r.onchange = () => { touched = false; show(); };
+        q.oninput = () => { touched = false; show(); };
+        l.oninput = () => { touched = true; show(); };
+        show();
+      },
       onSubmit(fd) {
-        const q = C.num(fd.qty);
+        const q = C.num(fd.qty), value = C.round2(q * b.unitCost);
         if (q <= 0 || q > b.qty + 1e-9) return 'Enter a quantity between 0 and ' + Q(b.qty) + '.';
-        D().adjustments.push(C.stamp({ id: C.uid(), shopId: own(), date: fd.date, batchId, qty: -q, reason: fd.reason }));
-        commit('Stock written off');
+        const loss = fd.reason === 'Stock count correction' ? 0 : C.num(fd.loss);
+        if (loss < 0 || loss > value + 0.001) return 'Money lost can be from 0 up to the stock value (' + M(value) + ').';
+        D().adjustments.push(C.stamp({ id: C.uid(), shopId: own(), no: C.nextNo(D(), 'adjustments', own()), date: fd.date, batchId, productId: b.productId,
+          qty: -q, unitCost: b.unitCost, reason: fd.reason, lossAmount: C.round2(loss), notes: (fd.notes || '').trim() }));
+        commit(loss > 0 ? 'Written off — loss ' + M(loss) : 'Stock removed — no loss');
       }
     });
+  }
+  // One history table, used on the Stock page and inside each product
+  function writeOffTable(productId) {
+    const h = C.writeOffHistory(D(), S.shop, productId);
+    if (!h.length) return empty(productId ? 'Nothing written off for this product.' : 'No stock written off yet.', 'box');
+    const rows = h.map(x => `<tr><td class="nowrap"><b>${esc(x.a.no || '')}</b></td><td class="muted nowrap">${fmtDate(x.a.date)}</td>${productId ? '' : `<td>${esc(prodName(x.productId))}</td>`}
+      <td>${esc(x.batchNo || '-')}</td><td><span class="pill ${x.a.reason === 'Expired' ? 'st-bad' : x.a.reason === 'Returned to company' ? 'st-warn' : ''}">${esc(x.a.reason || '')}</span>${x.a.notes ? `<div class="hint">${esc(x.a.notes)}</div>` : ''}</td>
+      <td class="num">${Q(x.qty)}</td><td class="num">${M(x.value)}</td><td class="num neg">${x.loss ? M(x.loss) : '—'}</td><td class="num ok">${x.recovered ? M(x.recovered) : '—'}</td>
+      <td class="num">${x.a.shopId === own() ? `<button type="button" class="ghost small danger" data-act="undoWriteOff" data-id="${x.a.id}" title="Undo — put the stock back">${I('trash', 14)}</button>` : ''}</td></tr>`).join('');
+    return `<div class="table-wrap"><table><thead><tr><th>No.</th><th>Date</th>${productId ? '' : '<th>Product</th>'}<th>Batch</th><th>Reason</th><th class="num">Qty</th><th class="num">Stock value</th><th class="num">Money lost</th><th class="num">Got back</th><th></th></tr></thead><tbody>${rows}</tbody>
+      <tfoot><tr><td colspan="${productId ? 4 : 5}">${h.length} write-off(s)</td><td class="num">${M(C.sum(h, x => x.value))}</td><td class="num neg">${M(C.sum(h, x => x.loss))}</td><td class="num ok">${M(C.sum(h, x => x.recovered))}</td><td></td></tr></tfoot></table></div>`;
   }
 
   // ======================================================================
@@ -1193,18 +1246,20 @@
     const cats = C.categorySales(d, S.shop, from, to);
     const expRows = Object.entries(r.expensesByCategory).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, value: v }));
     const top = r.topProducts.slice(0, 8).map(x => ({ label: prodName(x.productId), value: x.revenue, sub: 'profit ' + M(x.revenue - x.cost) + ' · qty ' + Q(x.qty) }));
-    const pl = [['Sales', r.revenue, ''], ['Cost of goods sold', -r.cogs, ''], ['Gross profit', r.grossProfit, 'sub'], ['Kisan Card commission', r.cardCommission, ''], ['Shop expenses', -r.expenseTotal, ''], ['Stock written off', -r.writeOffs, ''], ['Net profit', r.netProfit, 'total']].filter(x => x[0] !== 'Kisan Card commission' || x[1])
+    const pl = [['Sales', r.revenue, ''], ['Cost of goods sold', -r.cogs, ''], ['Gross profit', r.grossProfit, 'sub'], ['Kisan Card commission', r.cardCommission, ''], ['Shop expenses', -r.expenseTotal, ''],
+      ['Net profit before stock loss', r.netBeforeStock, 'sub'], ['Stock lost (write-offs)', -r.stockLoss, ''], ['Net profit after stock loss', r.netProfit, 'total']].filter(x => x[0] !== 'Kisan Card commission' || x[1])
       .map(([l, v, c]) => `<div class="pl-row ${c}"><span>${l}</span><b class="${c === 'total' ? (v >= 0 ? 'ok' : 'neg') : ''}">${M(v)}</b></div>`).join('');
     return `<div class="panel"><div class="panel-head"><div class="toolbar">${rangeBar('r')}</div>
         <button class="ghost" data-act="exportSales">${I('download', 16)} Export sales to Excel</button></div></div>
       <div class="kpis">
         ${kpi({ label: 'Sales', value: M(r.revenue), icon: 'receipt', tone: 'blue', sub: r.salesCount + ' bills' })}
         ${kpi({ label: 'Gross profit', value: M(r.grossProfit), icon: 'trend', tone: 'green', sub: r.revenue ? Math.round(r.grossProfit / r.revenue * 100) + '% margin' : '' })}
-        ${kpi({ label: 'Net profit', value: M(r.netProfit), icon: 'coins', tone: r.netProfit >= 0 ? 'green' : 'red', sub: r.cardCommission ? 'Incl. Kisan Card commission ' + M(r.cardCommission) : 'After expenses & write-offs' })}
+        ${kpi({ label: 'Net profit before stock loss', value: M(r.netBeforeStock), icon: 'coins', tone: r.netBeforeStock >= 0 ? 'green' : 'red', sub: r.cardCommission ? 'Incl. Kisan Card commission ' + M(r.cardCommission) : 'Sales profit − expenses' })}
+        ${kpi({ label: 'Net profit after stock loss', value: M(r.netProfit), icon: 'coins', tone: r.netProfit >= 0 ? 'green' : 'red', sub: 'Stock lost ' + M(r.stockLoss) })}
         ${kpi({ label: 'Cash in − cash out', value: M(r.netCash), icon: 'wallet', tone: r.netCash >= 0 ? 'blue' : 'red', sub: 'In ' + C.moneyShort(r.cashIn) + ' · Out ' + C.moneyShort(r.cashOut) })}
       </div>
       <div class="grid-3">${panel('Sales and net profit — last 12 months', `<div class="chart">${Viz.bars(months.map(m => mLabel(m.month)), [{ name: 'Sales', values: months.map(m => m.revenue) }, { name: 'Net profit', values: months.map(m => Math.max(0, m.netProfit)), color: Viz.SERIES[2] }], { fmt: C.moneyShort, tipFmt: M })}</div>`, '', 'span2')}
-        ${panel('Profit & loss', `<div class="panel-body pl">${pl}<div class="pl-note hint">Udhaar given ${M(r.creditGiven)} · collected ${M(r.collected)} · purchases ${M(r.purchasesTotal)}</div></div>`)}</div>
+        ${panel('Profit & loss', `<div class="panel-body pl">${pl}<div class="pl-note hint">${r.writeOffs ? `Stock written off ${M(r.writeOffs)} at cost · lost ${M(r.stockLoss)} · got back ${M(r.stockRecovered)}<br>` : ''}Udhaar given ${M(r.creditGiven)} · collected ${M(r.collected)} · purchases ${M(r.purchasesTotal)}</div></div>`)}</div>
       <div class="grid-3">${panel('Best-selling products', top.length ? `<div class="panel-body">${Viz.hbars(top, { fmt: C.moneyShort })}</div>` : empty('No sales in this period.', 'tag'))}
         ${panel('Sales by category', cats.length ? `<div class="panel-body">${Viz.hbars(cats.map(c => ({ label: c.category, value: c.revenue })), { fmt: C.moneyShort, color: Viz.SERIES[2] })}</div>` : empty('No sales in this period.', 'tag'))}
         ${panel('Money received by payment method', Object.keys(r.receivedByMethod).length ? `<div class="panel-body">${Viz.hbars(Object.entries(r.receivedByMethod).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, value: v })), { fmt: M, color: Viz.SERIES[0] })}<div class="hint" style="margin-top:12px">Sales paid at the counter, udhaar payments received and Kisan Card cash-out swipes. Use this to check Kisan Card and bank amounts against your statements.</div></div>` : empty('No money received in this period.', 'coins'))}
@@ -1443,6 +1498,8 @@
           .map(x => [x.p.no, x.p.date, x.t, x.w, x.p.method || 'Cash', r2(x.p.amount), x.p.ref || '', x.p.notes || ''])) };
       case 'expenses': return { name: 'Shop expenses', money: [3], rows: [['Expense no.', 'Date', 'Category', 'Amount', 'Notes', 'Shop']].concat(
         byDateDesc(C.live(d.expenses).filter(inR)).map(e => [e.no, e.date, e.category, r2(e.amount), e.notes || '', C.shopName(d, e.shopId)])) };
+      case 'writeoffs': return { name: 'Write-offs', money: [7, 8, 9, 10], rows: [['No.', 'Date', 'Product', 'Batch', 'Reason', 'Notes', 'Qty', 'Cost each', 'Stock value', 'Money lost', 'Got back', 'Shop']].concat(
+        C.writeOffHistory(d, shop).filter(x => inR(x.a)).map(x => [x.a.no || '', x.a.date, prodName(x.productId), x.batchNo, x.a.reason || '', x.a.notes || '', r2(x.qty), r2(x.unitCost), r2(x.value), r2(x.loss), r2(x.recovered), C.shopName(d, x.a.shopId)])) };
       case 'cardcash': return { name: 'Kisan Card cash-outs', money: [4, 6, 7], rows: [['No.', 'Date', 'Client', 'Card / slip no.', 'Amount swiped', 'Commission %', 'Commission', 'Cash given', 'Shop']].concat(
         byDateDesc(C.live(d.cardCashouts || []).filter(inR)).map(c => [c.no, c.date, c.clientName || 'Walk-in', c.ref || '', r2(c.amount), r2(c.pct), r2(c.commission), r2(C.num(c.amount) - C.num(c.commission)), C.shopName(d, c.shopId)])) };
       case 'suppliers': return { name: 'Suppliers', money: [2], rows: [['Supplier', 'Phone', 'You owe']].concat(sortedLive(d.suppliers, 'name').map(s => [s.name, s.phone || '', r2(C.supplierBalance(d, s.id, shop))])) };
@@ -1450,12 +1507,12 @@
       case 'personal': return { name: 'Personal expenses', money: [2], rows: [['Date', 'Category', 'Amount', 'Notes']].concat(byDateDesc(C.live(d.personalExpenses).filter(e => C.inRange(e, from, to))).map(e => [e.date, e.category, r2(e.amount), e.notes || ''])) };
       case 'summary': { const m = C.report(d, shop, C.monthStart(), C.today()), db = C.dashboard(d, shop);
         return { name: 'Summary', money: [1], rows: [['Zarai Shop Manager', ''], ['Shop', d.settings.shopName], ['Saved on', new Date().toLocaleString('en-GB')], ['', ''],
-          ['Sales this month', r2(m.revenue)], ['Net profit this month', r2(m.netProfit)], ['Udhaar to collect', r2(db.udhaarTotal)], ['Owed to suppliers', r2(db.payableTotal)], ['Stock value (cost)', r2(db.stockValue)],
+          ['Sales this month', r2(m.revenue)], ['Net profit before stock loss (this month)', r2(m.netBeforeStock)], ['Net profit after stock loss (this month)', r2(m.netProfit)], ['Udhaar to collect', r2(db.udhaarTotal)], ['Owed to suppliers', r2(db.payableTotal)], ['Stock value (cost)', r2(db.stockValue)],
           ['Clients', C.live(d.customers).length], ['Products', C.live(d.products).length], ['', ''], ['To restore', 'Open Zarai Shop Manager → Data & Settings → Restore, and choose this file.']] }; }
     }
   }
   function workbook(d, includePrivate) {
-    const kinds = ['summary', 'sales', 'saleItems', 'clients', 'stock', 'batches', 'purchases', 'payments', 'expenses', 'cardcash', 'suppliers'].concat(includePrivate ? ['investments', 'personal'] : []);
+    const kinds = ['summary', 'sales', 'saleItems', 'clients', 'stock', 'batches', 'purchases', 'payments', 'expenses', 'cardcash', 'writeoffs', 'suppliers'].concat(includePrivate ? ['investments', 'personal'] : []);
     const sheets = kinds.map(k => sheetFor(k, d, 'all', null, null));
     const json = JSON.stringify(C.exportData(d, includePrivate));
     const chunks = []; for (let i = 0; i < json.length; i += 30000) chunks.push([json.slice(i, i + 30000)]);
@@ -1642,6 +1699,8 @@
       confirmBox('Cancel purchase', `Cancel purchase of ${M(p.total)} from ${esc(supName(p.supplierId))}? Its stock will be removed.`, 'Cancel purchase', () => { p.deleted = true; C.stamp(p); commit('Purchase cancelled'); });
     },
     newProduct: () => productForm(), openProduct: el => openProduct(el.dataset.id), writeOff: el => writeOff(el.dataset.id),
+    undoWriteOff: el => { const a = C.byId(D().adjustments, el.dataset.id); if (!a) return; confirmBox('Undo write-off', `Undo ${esc(a.no || 'this write-off')}? ${Q(-C.num(a.qty))} goes back into stock and the loss is removed from profit.`, 'Undo', () => { a.deleted = true; C.stamp(a); commit('Write-off undone'); }); },
+    stockTab: el => { S.params.tab = el.dataset.tab; render(); },
     newCustomer: () => partyForm('customers'), editCustomer: el => partyForm('customers', C.byId(D().customers, el.dataset.id)),
     openCustomer: el => nav('customer', { id: el.dataset.id }),
     newSupplier: () => partyForm('suppliers'), editSupplier: el => partyForm('suppliers', C.byId(D().suppliers, el.dataset.id)),

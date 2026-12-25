@@ -243,4 +243,18 @@ t('Kisan Card cash-out: commission adds to net profit, cash given is cash out', 
   C.assignNumbers(A); assert.ok(/^KC-/.test(A.cardCashouts[0].no));
 });
 
+t('write-off: money lost reduces net profit after stock loss only; history lists it', () => {
+  const A = C.emptyData('A'); const sh = A.settings.shopId;
+  A.products.push({ id: 'p1', name: 'X', updatedAt: '' });
+  A.purchases.push({ id: 'pu', shopId: sh, date: '2026-12-01', items: [{ id: 'b1', productId: 'p1', qty: 10, unitCost: 100 }], total: 1000, paid: 1000, updatedAt: '' });
+  A.adjustments.push({ id: 'a1', shopId: sh, date: '2026-12-05', batchId: 'b1', productId: 'p1', qty: -4, unitCost: 100, reason: 'Returned to company', lossAmount: 150, updatedAt: '' });
+  A.adjustments.push({ id: 'a2', shopId: sh, date: '2026-12-06', batchId: 'b1', qty: -1, reason: 'Expired', updatedAt: '' });
+  A.adjustments.push({ id: 'a3', shopId: sh, date: '2026-12-07', batchId: 'b1', qty: -1, reason: 'Stock count correction', updatedAt: '' });
+  const r = C.report(A, 'all', '2026-01-01', '2026-12-31');
+  assert.strictEqual(r.writeOffs, 600); assert.strictEqual(r.stockLoss, 250); assert.strictEqual(r.stockRecovered, 350);
+  assert.strictEqual(r.netBeforeStock - r.netProfit, 250);
+  const h = C.writeOffHistory(A, 'all', 'p1'); assert.strictEqual(h.length, 3); assert.strictEqual(h[2].loss, 150);
+  assert.strictEqual(C.stockSummary(A, 'all')[0].qty, 4);
+});
+
 console.log(`\n${passed} tests passed`);

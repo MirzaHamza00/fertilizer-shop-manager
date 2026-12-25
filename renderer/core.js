@@ -35,7 +35,7 @@
   const NUMBERING = {
     sales: { field: 'invoiceNo', prefix: 'S-' }, purchases: { field: 'no', prefix: 'P-' },
     customerPayments: { field: 'no', prefix: 'R-' }, supplierPayments: { field: 'no', prefix: 'SP-' }, expenses: { field: 'no', prefix: 'E-' },
-    cardCashouts: { field: 'no', prefix: 'KC-' }
+    cardCashouts: { field: 'no', prefix: 'KC-' }, adjustments: { field: 'no', prefix: 'W-' }
   };
 
   // ---------- small helpers ----------
@@ -263,7 +263,9 @@
 
     const revenue = sum(sales, s => s.total);
     const cogs = sum(sales, saleCost);
-    const writeOffs = sum(adjustments.filter(a => num(a.qty) < 0), a => -num(a.qty) * num((bmap[a.batchId] || {}).unitCost));
+    const wo = adjustments.filter(a => num(a.qty) < 0);
+    const writeOffs = sum(wo, a => writeOffValue(a, bmap));        // stock value removed (at cost)
+    const stockLoss = sum(wo, a => writeOffLoss(a, bmap));         // money actually lost
     const expenseTotal = sum(expenses, e => e.amount);
     const byCat = {};
     expenses.forEach(e => { byCat[e.category || 'Other'] = round2((byCat[e.category || 'Other'] || 0) + num(e.amount)); });
@@ -284,14 +286,34 @@
     const cashGiven = sum(cashouts, c => num(c.amount) - num(c.commission));
     const cashOut = round2(sum(purchases, p => p.paid) + sum(supPay, p => p.amount) + expenseTotal + cashGiven);
     return {
-      salesCount: sales.length, revenue, cogs, grossProfit: round2(revenue - cogs), writeOffs,
+      salesCount: sales.length, revenue, cogs, grossProfit: round2(revenue - cogs), writeOffs, stockLoss, stockRecovered: round2(writeOffs - stockLoss),
+      netBeforeStock: round2(revenue - cogs - expenseTotal + commission),
       expenseTotal, expensesByCategory: byCat,
-      netProfit: round2(revenue - cogs - writeOffs - expenseTotal + commission),
+      netProfit: round2(revenue - cogs - stockLoss - expenseTotal + commission),
       cardCommission: commission, cardSwiped: sum(cashouts, c => c.amount), cardCashGiven: cashGiven, cardCount: cashouts.length,
       purchasesTotal: sum(purchases, p => p.total), creditGiven: round2(sum(sales, s => num(s.total) - num(s.paid))),
       collected: sum(custPay, p => p.amount), cashIn, cashOut, netCash: round2(cashIn - cashOut), receivedByMethod: byMethod,
       topProducts: Object.values(byProduct).sort((a, b) => b.revenue - a.revenue)
     };
+  }
+
+  // ---------- write-offs ----------
+  // A write-off removes stock (value = qty x cost). The money lost can be less, e.g. when the company
+  // takes expired stock back and gives some money back. Older records without lossAmount count in full.
+  function writeOffValue(a, bmap) { return round2(-num(a.qty) * (a.unitCost !== undefined ? num(a.unitCost) : num((bmap[a.batchId] || {}).unitCost))); }
+  function writeOffLoss(a, bmap) {
+    if (a.lossAmount !== undefined && a.lossAmount !== '') return num(a.lossAmount);
+    return a.reason === 'Stock count correction' ? 0 : writeOffValue(a, bmap);
+  }
+  function writeOffHistory(d, shop, productId) {
+    const bmap = {};
+    batches(d, 'all').forEach(b => { bmap[b.id] = b; });
+    return live(d.adjustments).filter(a => num(a.qty) < 0 && inShop(a, shop) && (!productId || (a.productId || (bmap[a.batchId] || {}).productId) === productId))
+      .map(a => {
+        const b = bmap[a.batchId] || {}, value = writeOffValue(a, bmap), loss = writeOffLoss(a, bmap);
+        return { a, productId: a.productId || b.productId, batchNo: b.batchNo || '', expiry: b.expiry || '', qty: -num(a.qty), unitCost: a.unitCost !== undefined ? num(a.unitCost) : num(b.unitCost), value, loss, recovered: round2(value - loss) };
+      })
+      .sort((x, y) => (y.a.date || '').localeCompare(x.a.date || '') || (y.a.no || '').localeCompare(x.a.no || ''));
   }
 
   function dashboard(d, shop, asOf) {
@@ -382,7 +404,7 @@
       const key = monthKeyAdd(last, -i);
       const to = i === 0 ? asOf : monthEnd(key);
       const r = report(d, shop, key + '-01', to);
-      out.push({ month: key, revenue: r.revenue, expenses: r.expenseTotal, netProfit: r.netProfit, grossProfit: r.grossProfit });
+      out.push({ month: key, revenue: r.revenue, expenses: r.expenseTotal, netProfit: r.netProfit, netBeforeStock: r.netBeforeStock, grossProfit: r.grossProfit });
     }
     return out;
   }
@@ -542,7 +564,7 @@
 
   return {
     SCHEMA_VERSION, SHOP_COLLECTIONS, MASTER_COLLECTIONS, PRIVATE_COLLECTIONS, ALL_COLLECTIONS,
-    PRODUCT_CATEGORIES, productLabel, firstActivityDate, UNITS, EXPENSE_CATEGORIES, PERSONAL_CATEGORIES, INVESTMENT_TYPES, PAY_METHODS, CLIENT_TYPES, NUMBERING,
+    PRODUCT_CATEGORIES, productLabel, writeOffHistory, writeOffValue, writeOffLoss, firstActivityDate, UNITS, EXPENSE_CATEGORIES, PERSONAL_CATEGORIES, INVESTMENT_TYPES, PAY_METHODS, CLIENT_TYPES, NUMBERING,
     nextNo, assignNumbers, alerts, pkTime,
     uid, today, addDays, monthStart, num, round2, sum, money, qtyFmt, live, inShop, inRange, byId, stamp,
     emptyData, migrate, shopName, batches, batchStatus, stockSummary, allocate,
