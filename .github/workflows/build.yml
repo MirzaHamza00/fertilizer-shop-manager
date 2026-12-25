@@ -45,7 +45,7 @@ jobs:
             cmd: npm run dist:mac
             kind: mac
           # Older Intel Macs (e.g. MacBook 2015 on macOS 10.15 Catalina): Electron 32 is the last to support 10.15
-          - os: macos-latest
+          - os: macos-15-intel
             cmd: npm run dist:mac-old
             kind: mac-old
     runs-on: ${{ matrix.os }}
