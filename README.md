@@ -9,7 +9,9 @@ Latest version, no GitHub account needed: **https://github.com/MirzaHamza00/fert
 
 - Windows: https://github.com/MirzaHamza00/fertilizer-shop-manager/releases/latest/download/Zarai-Shop-Manager-Windows.zip
 - Mac (Apple chip): https://github.com/MirzaHamza00/fertilizer-shop-manager/releases/latest/download/Zarai-Shop-Manager-Mac-Apple-Silicon.zip
-- Mac (Intel): https://github.com/MirzaHamza00/fertilizer-shop-manager/releases/latest/download/Zarai-Shop-Manager-Mac-Intel.zip
+- Mac (Intel, macOS 11 Big Sur or newer): https://github.com/MirzaHamza00/fertilizer-shop-manager/releases/latest/download/Zarai-Shop-Manager-Mac-Intel.zip
+- Older Intel Mac (macOS 10.15 Catalina, e.g. MacBook 2015): https://github.com/MirzaHamza00/fertilizer-shop-manager/releases/latest/download/Zarai-Shop-Manager-Mac-Intel-Old-macOS.zip
+- Browser version (no install, open index.html in Chrome): https://github.com/MirzaHamza00/fertilizer-shop-manager/raw/main/downloads/Zarai-Shop-Manager-Browser.zip
 
 On first start choose **I have a backup file (.xlsx) to restore** and pick your data file.
 
